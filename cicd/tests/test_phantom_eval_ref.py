@@ -34,6 +34,7 @@ def _toy_inputs(num_phantom: int = 3):
     )
 
 
+@pytest.mark.requirement("REQ-197")
 def test_reference_count_matrices_expose_parent_gated_R_and_aggregates():
     count_fn = _require_callable("compute_phantom_count_matrices")
     (
@@ -64,6 +65,7 @@ def test_reference_count_matrices_expose_parent_gated_R_and_aggregates():
     np.testing.assert_allclose(counts.R_g, np.sum(counts.R_cg, axis=0))
 
 
+@pytest.mark.requirement("REQ-070")
 def test_reference_sample_evidence_runs_with_kish_gate_diagnostics():
     (
         log_L_constraints,
@@ -102,6 +104,7 @@ def test_reference_sample_evidence_runs_with_kish_gate_diagnostics():
     np.testing.assert_allclose(out.phantom_R, out.phantom_A - out.phantom_B - out.phantom_E)
 
 
+@pytest.mark.requirement("REQ-114", "REQ-230")
 def test_reference_sample_evidence_no_phantoms_uses_classic_gamma_path():
     (
         log_L_constraints,
@@ -132,6 +135,7 @@ def test_reference_sample_evidence_no_phantoms_uses_classic_gamma_path():
             assert getattr(out, old_name) is None
 
 
+@pytest.mark.requirement("REQ-115")
 def test_reference_phantom_gate_rejects_zero_participation_when_threshold_is_zero():
     gate_fn = _require_callable("compute_phantom_gate_active")
 
@@ -140,6 +144,7 @@ def test_reference_phantom_gate_rejects_zero_participation_when_threshold_is_zer
     np.testing.assert_array_equal(gate, np.asarray([False, False]))
 
 
+@pytest.mark.requirement("REQ-017")
 def test_reference_gamma_sampler_rejects_malformed_count_matrices():
     sampler = _require_callable("sample_gamma_weighted_phantom_probabilities")
     block_state, _ = ref_phantom._block_state_from_arrays(
@@ -160,6 +165,7 @@ def test_reference_gamma_sampler_rejects_malformed_count_matrices():
         )
 
 
+@pytest.mark.requirement("REQ-017")
 def test_reference_rejects_malformed_per_phantom_validity_mask():
     (
         log_L_constraints,

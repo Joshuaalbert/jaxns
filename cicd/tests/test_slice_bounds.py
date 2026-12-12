@@ -16,6 +16,7 @@ from jaxns.sampling.covariance import DirectionContext
 from jaxns.sampling.slice import _new_proposal, _slice_bounds
 
 
+@pytest.mark.requirement("REQ-101")
 @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
 @pytest.mark.parametrize("structured", [False, True])
 @pytest.mark.parametrize("point,direction,expected", [
@@ -44,6 +45,7 @@ def test_slice_bounds_intersect_cube_faces(point, direction, expected, structure
     assert all(bound.dtype == dtype for bound in bounds)
 
 
+@pytest.mark.requirement("REQ-101")
 @pytest.mark.parametrize("face", [0.0, 1.0])
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
 def test_face_slice_proposals_explore_valid_chord(face, sign):
@@ -74,6 +76,7 @@ def test_face_slice_proposals_explore_valid_chord(face, sign):
     np.testing.assert_array_equal(calls, np.ones(512))
 
 
+@pytest.mark.requirement("REQ-101", "REQ-108")
 @pytest.mark.parametrize("covariance", [False, True])
 def test_boundary_seeds_escape_in_scalar_and_continued_chains(covariance):
     model = QuadraticModel(centre=jnp.asarray([0.5, 0.5]))

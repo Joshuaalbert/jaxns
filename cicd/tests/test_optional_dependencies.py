@@ -11,6 +11,7 @@ except ModuleNotFoundError:  # Python 3.10 test environment.
 from jaxns.optional import import_matplotlib
 
 
+@pytest.mark.requirement("REQ-024", "REQ-235")
 def test_missing_plotting_dependency_has_actionable_error(monkeypatch):
     real_import = builtins.__import__
 
@@ -25,6 +26,7 @@ def test_missing_plotting_dependency_has_actionable_error(monkeypatch):
         import_matplotlib()
 
 
+@pytest.mark.requirement("REQ-021", "REQ-022", "REQ-023", "REQ-024", "REQ-025")
 def test_dependency_metadata_matches_feature_boundaries():
     root = Path(__file__).resolve().parents[2]
     with (root / "pyproject.toml").open("rb") as file:

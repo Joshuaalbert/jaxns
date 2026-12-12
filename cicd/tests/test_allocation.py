@@ -31,6 +31,7 @@ from jaxns.shrinkage.classic import (
 )
 
 
+@pytest.mark.requirement("REQ-094")
 @pytest.mark.parametrize(
     "allocation_target",
     [
@@ -100,6 +101,7 @@ def _reference_posterior_utility(
     return utilities
 
 
+@pytest.mark.requirement("REQ-001", "REQ-070", "REQ-095", "REQ-183")
 def test_expected_volume_path_uses_dirichlet_p_gt_means():
     concentrations = DirichletConcentrations(
         alpha_gt=jnp.asarray([1.0, 2.0, 3.0]),
@@ -121,6 +123,7 @@ def test_expected_volume_path_uses_dirichlet_p_gt_means():
     )
 
 
+@pytest.mark.requirement("REQ-219")
 def test_depth_keeps_exploring_before_any_finite_likelihood_is_found():
     """An all-negative-infinity prefix is ignorance, not exhausted evidence."""
     relevant = _depth_relevant_path(
@@ -137,6 +140,7 @@ def test_depth_keeps_exploring_before_any_finite_likelihood_is_found():
     np.testing.assert_array_equal(np.asarray(relevant), [True, True])
 
 
+@pytest.mark.requirement("REQ-070", "REQ-095")
 def test_evidence_improvement_utility_matches_reference_loop():
     likelihood = np.asarray([1.0, 2.0, 4.0])
     path = VolumePath(
@@ -165,6 +169,7 @@ def test_evidence_improvement_utility_matches_reference_loop():
     assert float(utility[-1]) == 0.0
 
 
+@pytest.mark.requirement("REQ-070", "REQ-095")
 def test_posterior_improvement_utility_matches_exact_and_conservative_references():
     path = VolumePath(
         X_prev=jnp.asarray([1.0, 0.6, 0.3]),
@@ -207,6 +212,7 @@ def test_posterior_improvement_utility_matches_exact_and_conservative_references
     assert float(conservative[-1]) == 0.0
 
 
+@pytest.mark.requirement("REQ-095")
 def test_posterior_improvement_zero_weight_limit_is_zero():
     path = VolumePath(
         X_prev=jnp.asarray([1.0, 0.5]),
@@ -228,6 +234,7 @@ def test_posterior_improvement_zero_weight_limit_is_zero():
     )
 
 
+@pytest.mark.requirement("REQ-095")
 def test_posterior_improvement_tiny_positive_weight_limit_is_continuous():
     path = VolumePath(
         X_prev=jnp.asarray([1.0, 0.5]),
@@ -260,6 +267,7 @@ def test_posterior_improvement_tiny_positive_weight_limit_is_continuous():
     )
 
 
+@pytest.mark.requirement("REQ-095")
 def test_posterior_improvement_zero_shell_mass_does_not_create_work():
     path = VolumePath(
         X_prev=jnp.asarray([1.0, 0.5, 0.5]),
@@ -277,6 +285,7 @@ def test_posterior_improvement_zero_shell_mass_does_not_create_work():
     assert float(utility[-1]) == 0.0
 
 
+@pytest.mark.requirement("REQ-095")
 def test_allocation_utilities_handle_tiny_positive_volume_without_inf():
     tiny_x = np.finfo(np.float32).tiny
     path = VolumePath(
@@ -302,6 +311,7 @@ def test_allocation_utilities_handle_tiny_positive_volume_without_inf():
     assert np.all(np.asarray(posterior) >= 0.0)
 
 
+@pytest.mark.requirement("REQ-095")
 def test_evidence_improvement_nonpositive_evidence_falls_back_to_zero():
     path = VolumePath(
         X_prev=jnp.asarray([1.0, 1.0]),
@@ -319,6 +329,7 @@ def test_evidence_improvement_nonpositive_evidence_falls_back_to_zero():
     np.testing.assert_array_equal(np.asarray(utility), np.asarray([0.0, 0.0]))
 
 
+@pytest.mark.requirement("REQ-094", "REQ-095")
 def test_utility_normalisation_and_integer_gaps_are_deterministic():
     utility = jnp.asarray([np.nan, -1.0, 2.0, 1.0])
     valid = jnp.asarray([True, True, True, False])
@@ -341,6 +352,7 @@ def test_utility_normalisation_and_integer_gaps_are_deterministic():
     np.testing.assert_array_equal(np.asarray(gap), np.asarray([0, 0, 3, 0]))
 
 
+@pytest.mark.requirement("REQ-066", "REQ-094", "REQ-206")
 def test_depth_first_uniform_gaps_follow_additive_iteration_formula():
     gap = integer_allocation_gap(
         allocation_target="uniform",
@@ -358,6 +370,7 @@ def test_depth_first_uniform_gaps_follow_additive_iteration_formula():
     )
 
 
+@pytest.mark.requirement("REQ-066", "REQ-094")
 @pytest.mark.parametrize(
     ("depth_iteration", "expected_targets"),
     [
@@ -405,6 +418,7 @@ def test_build_uniform_allocation_plan_uses_exact_depth_iteration_targets(
     )
 
 
+@pytest.mark.requirement("REQ-066", "REQ-094")
 def test_build_allocation_plan_can_use_fixed_initial_root_out_degree():
     state = _make_state(
         root_out_degree=7,
@@ -437,6 +451,7 @@ def test_build_allocation_plan_can_use_fixed_initial_root_out_degree():
     )
 
 
+@pytest.mark.requirement("REQ-066", "REQ-094", "REQ-095")
 def test_fractional_utility_gaps_ceil_after_scaling():
     gap = integer_allocation_gap(
         allocation_target="posterior_improving",
@@ -450,6 +465,7 @@ def test_fractional_utility_gaps_ceil_after_scaling():
     np.testing.assert_array_equal(np.asarray(gap), np.asarray([0, 1, 1, 2]))
 
 
+@pytest.mark.requirement("REQ-066", "REQ-094", "REQ-095")
 @pytest.mark.parametrize(
     "allocation_target",
     ["evidence_improving", "posterior_improving"],
@@ -538,6 +554,7 @@ def test_build_utility_allocation_plan_uses_summaries_and_shared_targets(
     )
 
 
+@pytest.mark.requirement("REQ-066")
 @pytest.mark.parametrize(
     ("allocation_target", "initial_target", "continued_target"),
     [
@@ -643,6 +660,7 @@ def test_utility_schedule_continuation_projects_frozen_absolute_target(
     )
 
 
+@pytest.mark.requirement("REQ-066", "REQ-094", "REQ-095")
 def test_build_posterior_allocation_plan_selects_conservative_utility():
     state = _make_state(
         root_out_degree=3,
@@ -703,6 +721,7 @@ def test_build_posterior_allocation_plan_selects_conservative_utility():
     )
 
 
+@pytest.mark.requirement("REQ-095")
 def test_evidence_utility_shape_is_invariant_to_large_log_likelihood_shift():
     path = VolumePath(
         X_prev=jnp.asarray([1.0, 0.7, 0.4, 0.1]),
@@ -733,6 +752,7 @@ def test_evidence_utility_shape_is_invariant_to_large_log_likelihood_shift():
     np.testing.assert_allclose(np.asarray(shifted), np.asarray(base), rtol=1e-6)
 
 
+@pytest.mark.requirement("REQ-095")
 def test_posterior_plan_shape_is_invariant_to_large_log_likelihood_shift():
     base_state = _make_state(
         root_out_degree=3,
@@ -793,6 +813,7 @@ def test_posterior_plan_shape_is_invariant_to_large_log_likelihood_shift():
     )
 
 
+@pytest.mark.requirement("REQ-066", "REQ-094", "REQ-095")
 def test_evidence_and_posterior_utilities_can_drive_different_targets():
     path = VolumePath(
         X_prev=jnp.asarray([1.0, 0.7, 0.4, 0.1]),
@@ -839,6 +860,7 @@ def test_evidence_and_posterior_utilities_can_drive_different_targets():
     assert not np.array_equal(np.asarray(evidence_gap), np.asarray(posterior_gap))
 
 
+@pytest.mark.requirement("REQ-094", "REQ-095")
 def test_utility_fallbacks_are_deterministic_for_zero_tied_and_nonfinite_inputs():
     all_zero = normalise_allocation_utility(
         jnp.asarray([0.0, -1e-12, 0.0]),
@@ -864,6 +886,7 @@ def test_utility_fallbacks_are_deterministic_for_zero_tied_and_nonfinite_inputs(
     )
 
 
+@pytest.mark.requirement("REQ-094", "REQ-095")
 def test_utility_normalisation_falls_back_to_uniform_over_valid_blocks():
     unit_peak = normalise_allocation_utility(
         jnp.asarray([0.0, np.inf, -1.0]),
@@ -873,6 +896,7 @@ def test_utility_normalisation_falls_back_to_uniform_over_valid_blocks():
     np.testing.assert_allclose(np.asarray(unit_peak), np.asarray([1.0, 0.0, 1.0]))
 
 
+@pytest.mark.requirement("REQ-017", "REQ-094")
 def test_invalid_allocation_target_and_delta_k_fail_explicitly():
     with pytest.raises(ValueError, match="allocation_target"):
         validate_allocation_target("not-a-mode")

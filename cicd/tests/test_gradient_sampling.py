@@ -30,6 +30,7 @@ from jaxns.sampling.gradient import (
 from jaxns.sampling.protocol import ConstrainedSampleRequest
 
 
+@pytest.mark.requirement("REQ-074", "REQ-105")
 def test_reflection_retraces_faces_seams_and_zero_gradients():
     x = jnp.array([0.91, 0.08, 0.31])
     v = jnp.array([1.51, -2.72, 0.6])
@@ -47,6 +48,7 @@ def test_reflection_retraces_faces_seams_and_zero_gradients():
         np.testing.assert_allclose(np.linalg.norm(w), np.linalg.norm(v), rtol=1e-12)
 
 
+@pytest.mark.requirement("REQ-104")
 def test_hessian_angular_density_matches_dense_precision_and_flat_fallback():
     hessian = jnp.array([[-120.0, -41.0], [-41.0, 50.0]])
     v = jnp.array([0.6, 0.8])
@@ -59,6 +61,7 @@ def test_hessian_angular_density_matches_dense_precision_and_flat_fallback():
     np.testing.assert_allclose(log_direction_density(v, flat), 0.0, atol=1e-12)
 
 
+@pytest.mark.requirement("REQ-104", "REQ-105", "REQ-160", "REQ-192")
 @pytest.mark.parametrize(
     "sampler",
     [
@@ -98,6 +101,7 @@ def test_gradient_classics_and_phantoms_preserve_curved_uniform_band(sampler):
         assert abs(np.corrcoef(points[:, 1], residual)[0, 1]) < 0.07
 
 
+@pytest.mark.requirement("REQ-104", "REQ-105", "REQ-165")
 @pytest.mark.parametrize(
     "sampler",
     [
@@ -130,6 +134,7 @@ def test_gradient_modes_count_model_calls_and_preserve_cube_dtype(sampler):
     assert phantom.log_L.shape == (0,)
 
 
+@pytest.mark.requirement("REQ-102")
 def test_whitening_uses_strict_classics_and_freezes_until_efold():
     state = make_state(
         log_likelihoods=(0.0, 1.0, 2.0, 3.0, 4.0),
@@ -177,6 +182,7 @@ def test_whitening_uses_strict_classics_and_freezes_until_efold():
     assert int(refresh(first, 2.0, -3.0).num_updates) == 2
 
 
+@pytest.mark.requirement("REQ-103")
 def test_differential_chords_use_two_distinct_eligible_other_points():
     context = DirectionContext(
         cholesky=jnp.eye(2),
@@ -201,6 +207,7 @@ def test_differential_chords_use_two_distinct_eligible_other_points():
     np.testing.assert_allclose(np.abs(direction), np.tile([0.0, 1.0], (100, 1)))
 
 
+@pytest.mark.requirement("REQ-094")
 def test_mixed_allocation_blends_unrounded_gaps_and_keeps_uniform_tail():
     state = make_state(
         log_likelihoods=(0.0, 1.0, 2.0, 3.0),
@@ -231,6 +238,7 @@ def test_mixed_allocation_blends_unrounded_gaps_and_keeps_uniform_tail():
     assert resolve_allocation({k: w * 7 for k, w in choice.items()}) == resolved
 
 
+@pytest.mark.requirement("REQ-094")
 @pytest.mark.parametrize(
     "weights",
     [
@@ -247,6 +255,7 @@ def test_invalid_weighted_allocations_fail_before_dispatch(weights):
         resolve_allocation(weights)
 
 
+@pytest.mark.requirement("REQ-104")
 def test_observed_peak_is_frozen_in_the_dispatched_hessian_request():
     from unittest.mock import patch
 
@@ -270,6 +279,7 @@ def test_observed_peak_is_frozen_in_the_dispatched_hessian_request():
     assert float(state.samples.log_likelihoods[work.seed_idx[0]]) == 5.0
 
 
+@pytest.mark.requirement("REQ-019", "REQ-020")
 def test_legacy_state_loads_without_reactivating_fitted_directions():
     state = make_state(root_out_degree=2, log_likelihoods=(1.0, 2.0), out_degree=(0, 0))
     children, aux = type(state).flatten(state)

@@ -34,6 +34,7 @@ def log_likelihood_v2(x, y):
 """
 
 
+@pytest.mark.requirement("REQ-253")
 def test_migration_cli_preserves_conditional_model_and_comments(
     tmp_path,
 ) -> None:
@@ -84,6 +85,7 @@ def test_migration_cli_preserves_conditional_model_and_comments(
     model.sanity_check(jax.random.PRNGKey(1), num_samples=4)
 
 
+@pytest.mark.requirement("REQ-253")
 @pytest.mark.parametrize(
     "body",
     [

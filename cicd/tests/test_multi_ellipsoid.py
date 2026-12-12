@@ -1,6 +1,7 @@
 import jax
 import matplotlib.pyplot as plt
 import numpy as np
+import pytest
 from jax import numpy as jnp
 from jax import random, vmap
 
@@ -22,6 +23,7 @@ from jaxns.sampling.ellipsoid import (
 plt.switch_backend("Agg")
 
 
+@pytest.mark.requirement("REQ-254")
 def test_log_ellipsoid_volume():
     radii = jnp.ones(2)
     assert jnp.isclose(log_ellipsoid_volume(radii), jnp.log(jnp.pi))
@@ -29,6 +31,7 @@ def test_log_ellipsoid_volume():
     assert jnp.isclose(log_ellipsoid_volume(radii), jnp.log(4. * jnp.pi / 3.))
 
 
+@pytest.mark.requirement("REQ-254")
 def test_bounding_ellipsoid():
     n = 200_000
     mean = jnp.asarray([0., 0.])
@@ -41,6 +44,7 @@ def test_bounding_ellipsoid():
     assert jnp.allclose(Sigma, cov, atol=2e-2)
 
 
+@pytest.mark.requirement("REQ-254")
 def test_covariance_to_rotational():
     n = 5
     random_rotation = random_ortho_matrix(random.PRNGKey(0), n=n, special_orthogonal=True)
@@ -59,6 +63,7 @@ def test_covariance_to_rotational():
     np.testing.assert_allclose(cov, _cov, atol=1e-6)
 
 
+@pytest.mark.requirement("REQ-254")
 def test_ellipsoid_params():
     n = 1000
 
@@ -96,6 +101,7 @@ def test_ellipsoid_params():
     assert jnp.allclose(rotation, rotation_true)
 
 
+@pytest.mark.requirement("REQ-254")
 def test_ellipsoid_transforms():
     n = 1000
 

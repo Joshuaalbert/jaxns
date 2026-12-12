@@ -16,6 +16,7 @@ from jaxns.depth_condition import DepthCondition
 from jaxns.state import State
 
 
+@pytest.mark.requirement("REQ-092")
 @pytest.mark.parametrize("batch_budget", [1, 128])
 def test_local_sigint_saves_partial_depth_and_replays_exactly(
         tmp_path, monkeypatch, batch_budget,
@@ -70,6 +71,7 @@ def test_local_sigint_saves_partial_depth_and_replays_exactly(
         np.testing.assert_array_equal(reference, actual)
 
 
+@pytest.mark.requirement("REQ-084", "REQ-092")
 def test_local_sigint_without_checkpoint_bubbles_up(monkeypatch):
     runner = NestedSampler(model=make_toy_model(), root_allocation_degree=3)
 
@@ -87,6 +89,7 @@ def test_local_sigint_without_checkpoint_bubbles_up(monkeypatch):
     assert signal.getsignal(signal.SIGINT) == previous_handler
 
 
+@pytest.mark.requirement("REQ-092", "REQ-214")
 @pytest.mark.parametrize("batch_budget", [1, 128])
 def test_single_iteration_sigint_saves_and_resumes_exact_depth(
         tmp_path, monkeypatch, batch_budget,
@@ -129,6 +132,7 @@ def test_single_iteration_sigint_saves_and_resumes_exact_depth(
         np.testing.assert_array_equal(left, right)
 
 
+@pytest.mark.requirement("REQ-061")
 def test_verbose_reports_goals_without_computing_results(monkeypatch):
     messages = []
     monkeypatch.setattr(

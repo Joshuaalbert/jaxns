@@ -74,6 +74,7 @@ class DeterministicSampler(PureDataclassPytree, AbstractSampler):
 DeterministicSampler.register_pytree()
 
 
+@pytest.mark.requirement("REQ-062", "REQ-063")
 def test_compiled_depth_signature_contains_only_runtime_dependencies():
     """Materialised schedules own allocation policy and replacement width."""
     parameters = inspect.signature(depth._run_depth).parameters
@@ -165,6 +166,7 @@ def _heap_test_schedule():
     return state, schedule
 
 
+@pytest.mark.requirement("REQ-096")
 def test_continuations_wait_until_each_frozen_thread_has_started():
     """A narrow sampler window rotates breadth-first over a wider gap."""
     state = make_state(
@@ -223,6 +225,7 @@ def test_continuations_wait_until_each_frozen_thread_has_started():
     assert int(resumed.continuation_count) == 0
 
 
+@pytest.mark.requirement("REQ-096")
 def test_continuation_heap_returns_shallowest_frontier_first():
     state, schedule = _heap_test_schedule()
     schedule = dataclasses.replace(
@@ -263,6 +266,7 @@ def test_continuation_heap_returns_shallowest_frontier_first():
     assert int(last.thread_id[0]) == 10
 
 
+@pytest.mark.requirement("REQ-070", "REQ-096")
 def test_continuation_heap_matches_reference_under_interleaved_updates():
     """Heap payloads stay aligned across arbitrary insertion and removal."""
     _, schedule = _heap_test_schedule()
@@ -315,6 +319,7 @@ def test_continuation_heap_matches_reference_under_interleaved_updates():
     assert int(schedule.continuation_count) == 0
 
 
+@pytest.mark.requirement("REQ-080", "REQ-081")
 def test_resize_threads_preserves_a_nonempty_continuation_heap():
     _, schedule = _heap_test_schedule()
     schedule = dataclasses.replace(
@@ -363,6 +368,7 @@ def test_resize_threads_preserves_a_nonempty_continuation_heap():
     )
 
 
+@pytest.mark.requirement("REQ-096")
 def test_continuation_heap_fills_bound_without_overwrite():
     _, schedule = _heap_test_schedule()
     queue_size = schedule.continuation_parent_idx.shape[0]
@@ -399,6 +405,7 @@ def test_continuation_heap_fills_bound_without_overwrite():
     )
 
 
+@pytest.mark.requirement("REQ-063", "REQ-097", "REQ-099", "REQ-159")
 def test_sentinel_threads_do_not_select_or_reserve_stationary_seeds():
     state = make_state(
         root_out_degree=2,
@@ -423,6 +430,7 @@ def test_sentinel_threads_do_not_select_or_reserve_stationary_seeds():
     assert int(schedule.num_start_seeds) == 0
 
 
+@pytest.mark.requirement("REQ-063", "REQ-098", "REQ-196", "REQ-210")
 def test_same_contour_parallel_threads_use_distinct_stationary_seeds():
     state = make_state(
         root_out_degree=3,
@@ -459,6 +467,7 @@ def test_same_contour_parallel_threads_use_distinct_stationary_seeds():
     assert int(work.seed_idx[0]) != int(work.seed_idx[1])
 
 
+@pytest.mark.requirement("REQ-098", "REQ-196", "REQ-210")
 def test_same_contour_thread_starts_remain_distinct_across_batches():
     """A narrow vmap must exhaust the eligible population at a real contour."""
     state = make_state(
@@ -503,6 +512,7 @@ def test_same_contour_thread_starts_remain_distinct_across_batches():
     assert reservation_counts == [2, 4, 0]
 
 
+@pytest.mark.requirement("REQ-097", "REQ-098", "REQ-210")
 def test_nonroot_start_reservation_is_not_bounded_by_batch_width():
     """Twelve starts must partition thirteen seeds through width two."""
     state = make_state(
@@ -555,6 +565,7 @@ def test_nonroot_start_reservation_is_not_bounded_by_batch_width():
     assert reservation_counts == [2, 4, 6, 8, 10, 0]
 
 
+@pytest.mark.requirement("REQ-081", "REQ-098")
 def test_start_seed_reservations_rehash_exactly_when_storage_grows():
     """Compact coordination storage grows without dropping identities."""
     sample_capacity = 64
@@ -633,6 +644,7 @@ def test_start_seed_reservations_rehash_exactly_when_storage_grows():
         ))
 
 
+@pytest.mark.requirement("REQ-098")
 def test_start_seed_reservation_storage_is_independent_of_sample_capacity():
     """A large race must not enlarge repeated start-seed coordination."""
     sizes = []
@@ -668,6 +680,7 @@ def test_start_seed_reservation_storage_is_independent_of_sample_capacity():
     assert sizes == [16, 16]
 
 
+@pytest.mark.requirement("REQ-097")
 @pytest.mark.parametrize(
     "eligible",
     [
@@ -688,6 +701,7 @@ def test_reservoir_rank_lookup_matches_dense_reference(eligible):
     np.testing.assert_array_equal(np.asarray(actual), expected)
 
 
+@pytest.mark.requirement("REQ-097", "REQ-210")
 def test_thread_starts_partition_published_and_retained_stationary_seeds():
     """A start group spreads across published and retained recent seeds."""
     source = make_state(
@@ -768,6 +782,7 @@ def test_thread_starts_partition_published_and_retained_stationary_seeds():
     assert np.all(np.abs(counts[1:] - 256 / 7) < 4 * sigma)
 
 
+@pytest.mark.requirement("REQ-070", "REQ-097", "REQ-209")
 def test_frozen_seed_rank_index_matches_every_brute_force_interval():
     """Wavelet queries return each concrete crossing edge exactly once."""
     state = make_state(
@@ -818,6 +833,7 @@ def test_frozen_seed_rank_index_matches_every_brute_force_interval():
         assert set(np.asarray(selected).tolist()) == expected
 
 
+@pytest.mark.requirement("REQ-098", "REQ-162", "REQ-209")
 def test_mixed_contour_seed_groups_remain_distinct_after_rejection():
     state = make_state(
         root_out_degree=2,
@@ -862,6 +878,7 @@ def test_mixed_contour_seed_groups_remain_distinct_after_rejection():
         assert state.samples.log_L_constraints[seed_idx] <= constraint
 
 
+@pytest.mark.requirement("REQ-063", "REQ-099", "REQ-208", "REQ-211")
 def test_missing_stationary_seed_reparents_to_closest_shallower_contour():
     """A seedless requested contour records the nearest valid parent law."""
     state = make_state(
@@ -911,6 +928,7 @@ def test_missing_stationary_seed_reparents_to_closest_shallower_contour():
     assert float(work.log_L_constraint[0]) == 1.0
 
 
+@pytest.mark.requirement("REQ-099", "REQ-211")
 def test_effective_fallback_contour_orders_start_before_continuation():
     """Frontier order follows the contour actually sampled after fallback."""
     state = make_state(
@@ -960,6 +978,7 @@ def test_effective_fallback_contour_orders_start_before_continuation():
     assert int(filled.thread_id[0]) == 0
 
 
+@pytest.mark.requirement("REQ-099", "REQ-211")
 def test_seedless_continuation_heap_uses_its_effective_contour():
     """A reparented continuation keeps its request but sorts by fallback."""
     state = make_state(
@@ -1009,6 +1028,7 @@ def test_seedless_continuation_heap_uses_its_effective_contour():
     assert float(filled.log_L_constraint[0]) == 2.0
 
 
+@pytest.mark.requirement("REQ-098", "REQ-210")
 def test_pending_same_contour_seeds_are_reserved_across_refills():
     state = make_state(
         root_out_degree=2,
@@ -1045,6 +1065,7 @@ def test_pending_same_contour_seeds_are_reserved_across_refills():
     assert set(np.asarray(selected).tolist()) == {2, 3}
 
 
+@pytest.mark.requirement("REQ-097", "REQ-098", "REQ-210")
 def test_post_freeze_pending_start_is_counted_once():
     """A pending appended seed must not shrink the distinct pool twice."""
     source = make_state(
@@ -1109,6 +1130,7 @@ def test_post_freeze_pending_start_is_counted_once():
     assert set(np.asarray(work.seed_idx).tolist()) == {1, 2, 3}
 
 
+@pytest.mark.requirement("REQ-097", "REQ-098", "REQ-210")
 def test_evicted_recent_reservations_do_not_hide_unseen_stationary_seeds():
     """Exhaustion counts the current frozen+reservoir union exactly."""
     source = make_state(
@@ -1175,6 +1197,7 @@ def test_evicted_recent_reservations_do_not_hide_unseen_stationary_seeds():
     assert set(np.asarray(work.seed_idx).tolist()) == {2, 4}
 
 
+@pytest.mark.requirement("REQ-097")
 def test_seed_pool_uses_value_independent_post_freeze_reservoir():
     source = make_state(
         root_out_degree=2,
@@ -1235,6 +1258,7 @@ def test_seed_pool_uses_value_independent_post_freeze_reservoir():
     assert set(np.asarray(jax.vmap(draw)(keys)).tolist()) == {2}
 
 
+@pytest.mark.requirement("REQ-098", "REQ-210")
 def test_appended_seed_population_remains_distinct_when_large_enough():
     """Eligible reservoir rows extend the exact no-replacement pool."""
     source = make_state(
@@ -1290,6 +1314,7 @@ def test_appended_seed_population_remains_distinct_when_large_enough():
     assert set(np.asarray(selected).tolist()) == {1, 2, 3}
 
 
+@pytest.mark.requirement("REQ-097")
 def test_seed_source_refresh_uses_geometric_generations():
     source = make_state(
         root_out_degree=2,
@@ -1372,6 +1397,7 @@ def test_seed_source_refresh_uses_geometric_generations():
     assert grown_schedule.continuation_parent_idx.shape[0] == 10
 
 
+@pytest.mark.requirement("REQ-067")
 def test_seed_publication_preserves_frozen_thread_target():
     sampler = NestedSampler(
         model=make_toy_model(),
@@ -1405,6 +1431,7 @@ def test_seed_publication_preserves_frozen_thread_target():
     assert bool(completed.depth_reached)
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068", "REQ-096", "REQ-174")
 def test_seed_publication_merges_generation_larger_than_thread_heap():
     source = make_state(
         root_out_degree=100,
@@ -1495,6 +1522,7 @@ def test_seed_publication_merges_generation_larger_than_thread_heap():
     assert not bool(jnp.any(updated.seed_reservoir_valid))
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068", "REQ-174")
 def test_seed_publication_merges_root_dominated_refresh_generation():
     """The source watermark must never skip rows absent from sorted order."""
     capacity = 600
@@ -1558,6 +1586,7 @@ def test_seed_publication_merges_root_dominated_refresh_generation():
     )
 
 
+@pytest.mark.requirement("REQ-078", "REQ-081")
 def test_thread_storage_grows_independently_of_sample_storage():
     state = make_state(
         root_out_degree=2,
@@ -1661,6 +1690,7 @@ def test_thread_storage_grows_independently_of_sample_storage():
         assert frontier[(child - 1) // 2] <= frontier[child]
 
 
+@pytest.mark.requirement("REQ-096")
 def test_frozen_target_projects_by_successor_contour():
     state = make_state(
         root_out_degree=2,
@@ -1699,6 +1729,7 @@ def test_frozen_target_projects_by_successor_contour():
     )
 
 
+@pytest.mark.requirement("REQ-068")
 def test_depth_epoch_appends_without_reordering_coordinate_payload():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -1737,6 +1768,7 @@ def test_depth_epoch_appends_without_reordering_coordinate_payload():
     )
 
 
+@pytest.mark.requirement("REQ-113", "REQ-123")
 def test_depth_relevance_is_a_complete_prefix_when_remaining_mass_rises():
     valid = jnp.asarray([True, True, True, False])
     plan = AllocationPlan(
@@ -1762,6 +1794,7 @@ def test_depth_relevance_is_a_complete_prefix_when_remaining_mass_rises():
     np.testing.assert_array_equal(np.asarray(relevant), np.asarray(valid))
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068")
 def test_likelihood_order_merges_only_integer_identities():
     log_likelihoods = jnp.asarray([2.0, 4.0, 3.0, 1.0, 5.0])
     order = initialise_likelihood_order(
@@ -1779,6 +1812,7 @@ def test_likelihood_order_merges_only_integer_identities():
     )
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068")
 def test_likelihood_order_rank_merge_matches_stable_reference():
     rng = np.random.default_rng(17)
     for old_count, batch_size, valid_count in (
@@ -1815,6 +1849,7 @@ def test_likelihood_order_rank_merge_matches_stable_reference():
         )
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068", "REQ-081")
 def test_likelihood_order_publication_merges_new_rows_across_growth():
     state = make_state(
         root_out_degree=2,
@@ -1874,6 +1909,7 @@ def test_likelihood_order_publication_merges_new_rows_across_growth():
     )
 
 
+@pytest.mark.requirement("REQ-065", "REQ-220")
 def test_partial_batch_respects_non_multiple_max_samples():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -1899,6 +1935,7 @@ def test_partial_batch_respects_non_multiple_max_samples():
     )
 
 
+@pytest.mark.requirement("REQ-066")
 def test_outer_target_uses_fixed_initial_degree_not_mutable_root_degree():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -1925,6 +1962,7 @@ def test_outer_target_uses_fixed_initial_degree_not_mutable_root_degree():
     assert int(next_state.root_out_degree) == 3
 
 
+@pytest.mark.requirement("REQ-066", "REQ-206")
 def test_first_uniform_depth_view_uses_zero_based_allocation_target():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -1952,6 +1990,7 @@ def test_first_uniform_depth_view_uses_zero_based_allocation_target():
     assert int(tail_K) == 2
 
 
+@pytest.mark.requirement("REQ-060", "REQ-214", "REQ-237")
 def test_resume_uses_stored_key_and_matches_uninterrupted_run():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -1982,6 +2021,7 @@ def test_resume_uses_stored_key_and_matches_uninterrupted_run():
         np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
 
 
+@pytest.mark.requirement("REQ-060", "REQ-079", "REQ-080", "REQ-221")
 def test_python_goal_loop_reports_terminal_depth_budget_without_iteration():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -2005,6 +2045,7 @@ def test_python_goal_loop_reports_terminal_depth_budget_without_iteration():
     assert not bool(state.depth_reached)
 
 
+@pytest.mark.requirement("REQ-060", "REQ-080", "REQ-218")
 def test_filled_target_advances_allocation_without_exposing_user_goal():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -2071,6 +2112,7 @@ def test_filled_target_advances_allocation_without_exposing_user_goal():
     assert not bool(returned.depth_reached)
 
 
+@pytest.mark.requirement("REQ-075", "REQ-076", "REQ-077", "REQ-122")
 def test_sample_storage_modes_are_explicit_and_inspectable():
     finite_default = NestedSampler(
         model=make_toy_model(),
@@ -2123,6 +2165,7 @@ def _assert_single_depth_outcome(state):
     assert sum(outcomes) == 1
 
 
+@pytest.mark.requirement("REQ-062", "REQ-065", "REQ-078", "REQ-079", "REQ-080")
 def test_compiled_depth_classifies_normal_growth_and_terminal_returns():
     common = {
         "model": make_toy_model(),
@@ -2186,6 +2229,9 @@ def test_compiled_depth_classifies_normal_growth_and_terminal_returns():
     assert int(terminal.goal_loop_iter) == 1
 
 
+@pytest.mark.requirement(
+    "REQ-062", "REQ-078", "REQ-080", "REQ-081", "REQ-214", "REQ-217", "REQ-218",
+)
 def test_unlimited_growth_matches_preallocated_scientific_continuation():
     common = {
         "model": make_toy_model(),
@@ -2235,6 +2281,7 @@ def test_unlimited_growth_matches_preallocated_scientific_continuation():
         np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
 
 
+@pytest.mark.requirement("REQ-075", "REQ-079", "REQ-220")
 def test_finite_capacity_terminates_below_and_exactly_at_hard_maximum():
     common = {
         "model": make_toy_model(),
@@ -2276,6 +2323,7 @@ def test_finite_capacity_terminates_below_and_exactly_at_hard_maximum():
     )
 
 
+@pytest.mark.requirement("REQ-019", "REQ-020", "REQ-081", "REQ-086")
 def test_state_checkpoint_round_trip_preserves_resume_key_and_order():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -2297,6 +2345,7 @@ def test_state_checkpoint_round_trip_preserves_resume_key_and_order():
     )
 
 
+@pytest.mark.requirement("REQ-081", "REQ-102", "REQ-214")
 def test_whitening_survives_checkpoint_growth_and_resume():
     model = TwoDimensionalModel()
     sampler = UniDimSliceSampler(
@@ -2391,6 +2440,7 @@ def test_whitening_survives_checkpoint_growth_and_resume():
         np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
 
 
+@pytest.mark.requirement("REQ-006", "REQ-217")
 def test_public_scientific_data_objects_are_frozen_and_slotted():
     ns = NestedSampler(
         model=make_toy_model(),
@@ -2417,6 +2467,7 @@ def test_public_scientific_data_objects_are_frozen_and_slotted():
         state.samples.out_degree = None
 
 
+@pytest.mark.requirement("REQ-026", "REQ-063", "REQ-064")
 def test_parallel_replacement_delegates_batching_without_sequential_map():
     depth_source = inspect.getsource(depth)
     sampler_source = inspect.getsource(constrained_sampler)
@@ -2426,12 +2477,14 @@ def test_parallel_replacement_delegates_batching_without_sequential_map():
     assert "jax.lax.map(" not in sampler_source
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-110", "REQ-191")
 def test_retained_phantoms_are_generated_chain_prefix():
     chain = jnp.asarray([10.0, 20.0, 30.0, 40.0])
     retained = _take_phantom_prefix(chain, 2)
     np.testing.assert_array_equal(np.asarray(retained), [10.0, 20.0])
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-122")
 @pytest.mark.parametrize("collect", [False, True])
 @pytest.mark.parametrize("low_level_count", [0, 2, 9])
 def test_nested_sampler_resolves_and_preserves_phantom_capacity(collect, low_level_count):
@@ -2453,6 +2506,7 @@ def test_nested_sampler_resolves_and_preserves_phantom_capacity(collect, low_lev
     assert restored_state.samples.phantom_samples.log_L.shape[1] == expected
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-110", "REQ-190", "REQ-203")
 def test_additional_retained_phantoms_leave_classic_run_invariant():
     model = TwoDimensionalModel()
     common = {

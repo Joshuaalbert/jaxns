@@ -1,12 +1,19 @@
-from jax import numpy as jnp, random
+import pytest
+from jax import numpy as jnp
+from jax import random
 
-from jaxns.log_semiring import LogSpace, signed_logaddexp, cumulative_logsumexp, logaddexp, \
-    is_complex
+from jaxns.log_semiring import (
+    LogSpace,
+    cumulative_logsumexp,
+    is_complex,
+    logaddexp,
+    signed_logaddexp,
+)
 from jaxns.mixed_precision import complex_type
 
 
+@pytest.mark.requirement("REQ-240", "REQ-247")
 def test_log_space():
-    #
     a = 5.
     b = 10.
 
@@ -21,7 +28,6 @@ def test_log_space():
     assert jnp.isclose((_a ** 3).value, a ** 3)
     assert jnp.isclose((_a ** 0.5).value, a ** 0.5)
 
-    #
     a = 0.
     b = 10.
 
@@ -67,6 +73,7 @@ def test_log_space():
     assert jnp.allclose(_a[:2].value, a[:2])
 
 
+@pytest.mark.requirement("REQ-240", "REQ-247")
 def test_signed_logaddexp():
     for i in range(100):
         u = random.uniform(random.PRNGKey(i), shape=(2,)) * 20. - 10.
@@ -154,6 +161,7 @@ def test_signed_logaddexp():
     assert jnp.isclose(log_abs_c, log_abs_ans)
 
 
+@pytest.mark.requirement("REQ-240", "REQ-247")
 def test_cumulative_logsumexp():
     a = jnp.linspace(-1., 1., 100)
     v1 = jnp.log(jnp.cumsum(jnp.exp(a)))
@@ -161,6 +169,7 @@ def test_cumulative_logsumexp():
     assert jnp.allclose(v1, v2)
 
 
+@pytest.mark.requirement("REQ-240", "REQ-247")
 def test_logaddexp():
     a = jnp.log(1.)
     b = jnp.log(1.)
@@ -180,5 +189,6 @@ def test_logaddexp():
         assert jnp.isclose(jnp.exp(logaddexp(a, b)).real, u[0] + u[1], atol=5e-5)
 
 
+@pytest.mark.requirement("REQ-247")
 def test_is_complex():
     assert is_complex(jnp.ones(1, dtype=complex_type))

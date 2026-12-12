@@ -39,6 +39,7 @@ class QuadraticModel(PureDataclassPytree):
 QuadraticModel.register_pytree()
 
 
+@pytest.mark.requirement("REQ-101", "REQ-160", "REQ-192", "REQ-196", "REQ-238")
 def test_stationary_chains_preserve_classic_and_phantom_disk_marginals():
     model = QuadraticModel(centre=jnp.asarray([0.5, 0.5]))
     width = 4096
@@ -86,6 +87,7 @@ def test_stationary_chains_preserve_classic_and_phantom_disk_marginals():
         assert abs(correlation) < 0.09
 
 
+@pytest.mark.requirement("REQ-101", "REQ-108", "REQ-165")
 def test_scalar_chain_counts_each_likelihood_evaluation_once():
     calls = []
 
@@ -107,6 +109,7 @@ def test_scalar_chain_counts_each_likelihood_evaluation_once():
     assert len(calls) > sampler.num_slices
 
 
+@pytest.mark.requirement("REQ-147", "REQ-152")
 @pytest.mark.parametrize("num_slices,width", [(2, 1), (32, 8)])
 def test_sampler_uses_the_model_supplied_for_each_request(num_slices, width):
     """Reusing transition settings must never reuse another run's model."""
@@ -205,6 +208,7 @@ def _periodic_request(width: int) -> ConstrainedSampleRequest:
     )
 
 
+@pytest.mark.requirement("REQ-033", "REQ-064", "REQ-106", "REQ-107", "REQ-108", "REQ-165")
 def test_slice_continuations_preserve_complete_chain_outputs():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(
@@ -229,6 +233,7 @@ def test_slice_continuations_preserve_complete_chain_outputs():
         np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-191")
 def test_phantom_capacity_retains_start_prefix_and_excludes_classic():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     seed = SeedPoint(
@@ -277,6 +282,7 @@ def test_phantom_capacity_retains_start_prefix_and_excludes_classic():
     )
 
 
+@pytest.mark.requirement("REQ-009", "REQ-017")
 def test_phantom_capacity_validation():
 
     for non_python_integer in (np.int64(2), jnp.asarray(2)):
@@ -298,6 +304,7 @@ def test_phantom_capacity_validation():
     assert UniDimSliceSampler(num_slices=4, num_phantom_samples=0).num_phantom() == 0
 
 
+@pytest.mark.requirement("REQ-064", "REQ-071", "REQ-072", "REQ-106", "REQ-108", "REQ-155")
 def test_periodic_slice_continuations_preserve_complete_chain_outputs():
     """The pool scheduler preserves each random-chart scalar transition."""
     model = CircularModel(centre=jnp.asarray([0.99, 0.01]))
@@ -341,6 +348,7 @@ def test_periodic_slice_continuations_preserve_complete_chain_outputs():
         assert np.all(np.asarray(leaf) < 1.0)
 
 
+@pytest.mark.requirement("REQ-072", "REQ-108", "REQ-163")
 def test_periodic_scalar_and_vmapped_chains_share_one_transition_law():
     """Batch width changes execution only, not a logical chain's result."""
     width = 4
@@ -384,6 +392,7 @@ def test_periodic_scalar_and_vmapped_chains_share_one_transition_law():
             np.testing.assert_array_equal(actual, expected)
 
 
+@pytest.mark.requirement("REQ-072", "REQ-155")
 def test_random_charts_preserve_uniform_circular_measure():
     """A flat circular slice remains uniform after random chart mixtures."""
     U0 = TreeField(jnp.asarray([0.99]))
@@ -419,6 +428,7 @@ def test_random_charts_preserve_uniform_circular_measure():
     assert np.all(np.asarray(samples) < 1.0)
 
 
+@pytest.mark.requirement("REQ-072", "REQ-164")
 def test_mixed_cylinder_crosses_only_the_periodic_seam():
     """Endpoint adjacency is periodic while the companion cube face is hard."""
     width = 256
@@ -449,6 +459,7 @@ def test_mixed_cylinder_crosses_only_the_periodic_seam():
     assert np.all(samples < 1.0)
 
 
+@pytest.mark.requirement("REQ-106", "REQ-107", "REQ-108")
 def test_slice_continuations_handle_one_scalar_transition():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(
@@ -465,6 +476,7 @@ def test_slice_continuations_handle_one_scalar_transition():
     assert int(result.num_likelihood_evaluations[0]) >= 1
 
 
+@pytest.mark.requirement("REQ-033", "REQ-107")
 def test_narrow_batch_keeps_complete_chain_reference():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(num_slices=40)
@@ -480,6 +492,7 @@ def test_narrow_batch_keeps_complete_chain_reference():
         np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))
 
 
+@pytest.mark.requirement("REQ-064", "REQ-107")
 def test_continuation_outer_jit_captures_registered_function_args():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(num_slices=32)
@@ -498,6 +511,7 @@ def test_continuation_outer_jit_captures_registered_function_args():
     assert np.all(np.asarray(observed.log_likelihoods) > -0.25)
 
 
+@pytest.mark.requirement("REQ-065", "REQ-106", "REQ-108", "REQ-165")
 def test_slice_continuations_do_not_execute_scheduler_padding():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(

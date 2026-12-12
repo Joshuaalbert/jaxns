@@ -1,36 +1,21 @@
-# JAXNS CI/CD
+# JAXNS CI
 
-This directory separates checks by lifecycle and intent.
+The [requirements catalog](../docs/design/REQUIREMENTS.md) contains the scientific and engineering contracts. Mark each unit test with one or more stable IDs.
 
-- `reviewer_autochecks/` runs on every pull request. It checks review policy,
-  repository structure, shape documentation, and the integrity of the
-  invariant coverage ledgers.
-- `pre_release_autochecks/` runs for `develop` to `main`. It may fail during
-  feature development and requires every design invariant to have recorded
-  test coverage before release.
-- `tests/` contains the complete deterministic unit and regression suite.
-- `system_tests/` contains composed public-API tests with matching design
-  specifications under `docs/design/system_tests/`.
-- `demos/` contains deterministic executable examples of supported workflows.
-- `benchmarks/` catalogues maintained performance and accuracy measurements.
-- `testing/` contains support code shared by demos and system tests.
+```python
+@pytest.mark.requirement("REQ-102", "REQ-103")
+def test_whitened_donor_directions():
+    ...
+```
 
-All maintained tests and their support code live under `cicd/`; production
-package discovery remains independently rooted at `src/`.
+A marker belongs on the function, class, parametrized case or module whose assertions actually exercise the requirement. A shared module mark applies to every test in that module. Add an unused ID when introducing a requirement and retain the ID when editing its wording.
 
-`coverage_record.json` maps exact text from
-`docs/design/INVARIANTS.md` to tests that exercise it.
-`non_invariant_test_coverage.json` classifies implementation, architecture,
-regression, and utility tests which are valuable but are not evidence for a
-scientific invariant. Every active unit test must appear in exactly one of
-those ledgers.
+Full collection checks that every requirement has a collected unit test, each unit test names a requirement and every referenced ID exists. Individual files and node selections validate the selected cases. Run the complete check independently with `python -m pytest --collect-only --check-requirements cicd/tests`.
 
-The normal lifecycle is:
-
-1. A feature pull request into `develop` runs unit tests and reviewer checks.
-2. A push to `develop` runs the executable demos.
-3. A `develop` to `main` pull request additionally runs system tests and the
-   complete-invariant-coverage release gate.
-4. Maintained benchmarks are run deliberately on controlled hardware and
-   attached to release or performance-review evidence; noisy shared-runner
-   timing is not a pull-request gate.
+- `tests/` contains the deterministic unit and regression suite.
+- `reviewer_autochecks/` audits the full collection on pull requests.
+- The existing pre-release workflow entry point invokes the same pytest requirement audit.
+- `system_tests/` exercises composed public APIs against specifications in `docs/design/system_tests/` on release pull requests.
+- `demos/` contains executable examples run after integration into develop.
+- `benchmarks/` describes accuracy and performance measurements on controlled hardware.
+- `testing/` contains test support and the requirement-link validator.

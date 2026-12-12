@@ -131,6 +131,7 @@ def _assert_blocks_match_expected(blocks, expected: ExpectedBlocks) -> None:
     )
 
 
+@pytest.mark.requirement("REQ-015", "REQ-169", "REQ-170", "REQ-174", "REQ-175")
 def test_canonical_block_state_groups_plateaus_and_incoming_K_g() -> None:
     fixture = _plateau_race_tree_fixture()
     expected = _expected_plateau_blocks()
@@ -150,6 +151,7 @@ def test_canonical_block_state_groups_plateaus_and_incoming_K_g() -> None:
     )
 
 
+@pytest.mark.requirement("REQ-015", "REQ-169", "REQ-170", "REQ-174", "REQ-175")
 def test_jax_block_state_groups_plateaus_and_incoming_K_g() -> None:
     """Check the compiled integer-prefix lineage recurrence on plateaus."""
     fixture = _plateau_race_tree_fixture()
@@ -191,6 +193,7 @@ def test_jax_block_state_groups_plateaus_and_incoming_K_g() -> None:
     )
 
 
+@pytest.mark.requirement("REQ-015")
 def test_canonical_block_state_is_invariant_to_generation_order() -> None:
     fixture = _plateau_race_tree_fixture()
     permuted = fixture.permute(np.array([5, 3, 0, 2, 1, 4], dtype=np.int32))
@@ -201,6 +204,7 @@ def test_canonical_block_state_is_invariant_to_generation_order() -> None:
     _assert_blocks_match_expected(blocks, expected)
 
 
+@pytest.mark.requirement("REQ-012", "REQ-013")
 def test_canonical_block_state_has_no_persisted_parent_field() -> None:
     forbidden_names = {
         "parent",
@@ -224,6 +228,7 @@ def test_canonical_block_state_has_no_persisted_parent_field() -> None:
         assert not hasattr(blocks, name)
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083", "REQ-171", "REQ-176")
 def test_canonical_block_state_rejects_plateau_with_too_few_lineages() -> None:
     fixture = RaceTreeFixture(
         root_out_degree=1,
@@ -237,6 +242,7 @@ def test_canonical_block_state_rejects_plateau_with_too_few_lineages() -> None:
         _derive_blocks(fixture)
 
 
+@pytest.mark.requirement("REQ-015")
 def test_default_block_state_keeps_negative_infinity_likelihood_block() -> None:
     samples = Samples(
         log_L_constraints=jnp.array([-jnp.inf, -jnp.inf]),
@@ -281,6 +287,7 @@ def test_default_block_state_keeps_negative_infinity_likelihood_block() -> None:
     )
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083", "REQ-158")
 def test_block_state_rejects_strict_contour_violation() -> None:
     fixture = RaceTreeFixture(
         root_out_degree=1,
@@ -294,6 +301,7 @@ def test_block_state_rejects_strict_contour_violation() -> None:
         _derive_blocks(fixture)
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083", "REQ-168")
 def test_block_state_rejects_inconsistent_out_degree_total() -> None:
     fixture = RaceTreeFixture(
         root_out_degree=2,

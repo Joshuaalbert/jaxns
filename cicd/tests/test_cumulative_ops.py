@@ -3,12 +3,17 @@ import numpy as np
 import pytest
 from jax import numpy as jnp
 
-from jaxns.cumulative_ops import cumulative_op_static, cumulative_op_dynamic, scan_associative_cumulative_op, \
-    batch_reduce
-from jaxns.cumulative_ops import scan_or_while_loop
+from jaxns.cumulative_ops import (
+    batch_reduce,
+    cumulative_op_dynamic,
+    cumulative_op_static,
+    scan_associative_cumulative_op,
+    scan_or_while_loop,
+)
 from jaxns.mixed_precision import mp_policy
 
 
+@pytest.mark.requirement("REQ-249")
 def test_scan_or_while_loop():
     def scan_fn(carry, x):
         return carry + x, carry + x
@@ -31,6 +36,7 @@ def test_scan_or_while_loop():
     assert jnp.all(ys_while == jnp.cumsum(xs).at[7:].set(0))
 
 
+@pytest.mark.requirement("REQ-249")
 def test_cumulative_op_static():
     def op(accumulate, y):
         return accumulate + y
@@ -46,6 +52,7 @@ def test_cumulative_op_static():
     assert all(result == jnp.asarray([0, 1, 3], mp_policy.measure_dtype))
 
 
+@pytest.mark.requirement("REQ-249")
 def test_scan_associative_cumulative_op_likelihoods():
     def log_likelihood(x) -> jax.Array:
         return jnp.sum(x)
@@ -64,6 +71,7 @@ def test_scan_associative_cumulative_op_likelihoods():
     np.testing.assert_allclose(result, result_expected)
 
 
+@pytest.mark.requirement("REQ-249")
 @pytest.mark.parametrize("binary_op", [jnp.add, jnp.multiply, jnp.minimum, jnp.maximum])
 def test_scan_associative_cumulative_op(binary_op):
     def op(accumulate, y):
@@ -82,6 +90,7 @@ def test_scan_associative_cumulative_op(binary_op):
     np.testing.assert_allclose(result, result_expected)
 
 
+@pytest.mark.requirement("REQ-249")
 @pytest.mark.parametrize("binary_op", [jnp.subtract, jnp.true_divide])
 def test_scan_associative_cumulative_not_associative_op(binary_op):
     def op(accumulate, y):
@@ -104,6 +113,7 @@ def test_scan_associative_cumulative_not_associative_op(binary_op):
         np.testing.assert_allclose(result, result_expected)
 
 
+@pytest.mark.requirement("REQ-249")
 def test_scan_associative_cumulative_op_with_pytrees():
     # Test with pytrees for xs and ys
     def op(accumulate, y):
@@ -122,6 +132,7 @@ def test_scan_associative_cumulative_op_with_pytrees():
     assert all(result['b'] == jnp.asarray([0, 4, 9], mp_policy.measure_dtype))
 
 
+@pytest.mark.requirement("REQ-249")
 def test_cumulative_op_dynamic():
     def op(accumulate, y):
         return accumulate + y
@@ -147,6 +158,7 @@ def test_cumulative_op_dynamic():
     assert all(result == jnp.asarray([0, 1, 0], mp_policy.measure_dtype))
 
 
+@pytest.mark.requirement("REQ-249")
 def test_batch_reduce():
     import numpy as np
 
@@ -169,6 +181,7 @@ def test_batch_reduce():
     np.testing.assert_allclose(result, expected)
 
 
+@pytest.mark.requirement("REQ-249")
 def test_batch_reduce_vec_kernel():
     def f_vec(x):
         return x ** 2

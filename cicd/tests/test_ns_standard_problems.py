@@ -540,6 +540,7 @@ def make_standard_problem_node(case_name: str) -> StandardProblemNode:
     return StandardProblemNode(case_name=case_name)
 
 
+@pytest.mark.requirement("REQ-125", "REQ-126", "REQ-127", "REQ-230")
 @pytest.mark.parametrize("collect_phantom_samples", [False, True])
 @pytest.mark.parametrize(
     "case",

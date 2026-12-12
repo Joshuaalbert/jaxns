@@ -84,6 +84,7 @@ def _make_strict_contour_violation_state() -> State:
     )
 
 
+@pytest.mark.requirement("REQ-121")
 def test_to_result_marks_no_phantoms_invalid():
     model = _make_basic_model()
     state = NestedSampler(model=model).run()
@@ -158,6 +159,7 @@ def test_to_result_marks_no_phantoms_invalid():
         )
 
 
+@pytest.mark.requirement("REQ-113")
 def test_expected_evidence_rebuilds_order_for_active_growth_state():
     phantom_samples = PhantomSamples(
         U_samples=jnp.zeros((3, 0, 1)),
@@ -238,6 +240,7 @@ def test_expected_evidence_rebuilds_order_for_active_growth_state():
     )
 
 
+@pytest.mark.requirement("REQ-081")
 def test_samples_resize_preserves_constraints_and_provenance_fields():
     samples = Samples(
         log_L_constraints=jnp.array([-jnp.inf, 0.0]),
@@ -288,6 +291,7 @@ def test_samples_resize_preserves_constraints_and_provenance_fields():
     )
 
 
+@pytest.mark.requirement("REQ-081")
 def test_state_resize_grows_all_sample_buffers_and_preserves_continuation():
     state = _make_strict_contour_violation_state()
     order = initialise_likelihood_order(
@@ -331,6 +335,7 @@ def test_state_resize_grows_all_sample_buffers_and_preserves_continuation():
         resized.resize(3)
 
 
+@pytest.mark.requirement("REQ-079", "REQ-246")
 def test_state_merge_applies_terminal_growth_depth_precedence():
     base = dataclasses.replace(
         _make_strict_contour_violation_state(),
@@ -367,6 +372,7 @@ def test_state_merge_applies_terminal_growth_depth_precedence():
     assert int(merged_growth.allocation_loop_iter) == 5
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083", "REQ-158")
 def test_state_consistency_rejects_strict_contour_violation():
     state = _make_strict_contour_violation_state()
 
@@ -374,6 +380,7 @@ def test_state_consistency_rejects_strict_contour_violation():
         state.ensure_consistency()
 
 
+@pytest.mark.requirement("REQ-017")
 def test_state_sample_evidence_rejects_strict_contour_equality():
     state = _make_strict_contour_violation_state()
 
@@ -381,6 +388,7 @@ def test_state_sample_evidence_rejects_strict_contour_equality():
         state.sample_evidence(key=random.PRNGKey(7), num_samples=2)
 
 
+@pytest.mark.requirement("REQ-017")
 def test_state_to_result_rejects_strict_contour_equality():
     state = _make_strict_contour_violation_state()
 
@@ -388,6 +396,7 @@ def test_state_to_result_rejects_strict_contour_equality():
         state.to_result()
 
 
+@pytest.mark.requirement("REQ-008", "REQ-016", "REQ-114")
 def test_state_sample_evidence_uses_public_block_path():
     model = _make_basic_model()
     U_samples = jax.vmap(model.sample_U)(random.split(random.PRNGKey(288), 2))
@@ -421,6 +430,7 @@ def test_state_sample_evidence_uses_public_block_path():
     assert np.all(np.isfinite(np.asarray(log_Z)))
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083")
 def test_state_sample_evidence_rejects_invalid_plateau_capacity():
     state = _make_invalid_plateau_capacity_state()
 
@@ -428,6 +438,7 @@ def test_state_sample_evidence_rejects_invalid_plateau_capacity():
         state.sample_evidence(key=random.PRNGKey(5), num_samples=2)
 
 
+@pytest.mark.requirement("REQ-008", "REQ-015", "REQ-113", "REQ-114")
 def test_state_to_result_evidence_summary_uses_block_model():
     samples = Samples(
         log_L_constraints=jnp.array([-jnp.inf, -jnp.inf, -jnp.inf]),
@@ -489,6 +500,7 @@ def test_state_to_result_evidence_summary_uses_block_model():
     )
 
 
+@pytest.mark.requirement("REQ-015", "REQ-082")
 def test_state_to_result_excludes_storage_tail_likelihood_counts():
     samples = Samples(
         log_L_constraints=jnp.asarray([-jnp.inf, -jnp.inf, -jnp.inf]),
@@ -525,6 +537,7 @@ def test_state_to_result_excludes_storage_tail_likelihood_counts():
     assert int(results.total_phantom_samples) == 2
 
 
+@pytest.mark.requirement("REQ-115", "REQ-121")
 def test_state_to_result_preserves_phantom_provenance_for_kish_diagnostics():
     samples = Samples(
         log_L_constraints=jnp.asarray([-jnp.inf, -jnp.inf, 0.0]),
@@ -587,6 +600,7 @@ def test_state_to_result_preserves_phantom_provenance_for_kish_diagnostics():
     )
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083")
 def test_state_to_result_rejects_invalid_plateau_capacity():
     state = _make_invalid_plateau_capacity_state()
 

@@ -2,6 +2,7 @@ from typing import NamedTuple
 
 import jax
 import numpy as np
+import pytest
 from jax import numpy as jnp
 
 import jaxns.shrinkage.phantom as jax_phantom
@@ -89,6 +90,7 @@ def _block_state() -> BlockState:
     )
 
 
+@pytest.mark.requirement("REQ-070", "REQ-198")
 def test_jax_and_reference_per_cluster_counts_match_plateau_fixture():
     fixture = _fixture()
 
@@ -102,6 +104,7 @@ def test_jax_and_reference_per_cluster_counts_match_plateau_fixture():
     )
 
 
+@pytest.mark.requirement("REQ-070")
 def test_jax_count_matrices_are_jittable_and_preserve_R_component():
     fixture = _fixture()
     count_fn = _require_callable(jax_phantom, "compute_phantom_count_matrices")
@@ -125,6 +128,7 @@ def test_jax_count_matrices_are_jittable_and_preserve_R_component():
     )
 
 
+@pytest.mark.requirement("REQ-070", "REQ-116")
 def test_jax_and_reference_explicit_gamma_conditioning_match():
     jax_fn = _require_callable(
         jax_phantom,
@@ -209,6 +213,7 @@ def test_jax_and_reference_explicit_gamma_conditioning_match():
         )
 
 
+@pytest.mark.requirement("REQ-114")
 def test_jax_and_reference_sample_evidence_emit_new_diagnostics():
     fixture = _fixture()
     log_L_classic = np.asarray([0.0, 1.0, 2.0, 99.0], dtype=float)
@@ -274,6 +279,7 @@ def test_jax_and_reference_sample_evidence_emit_new_diagnostics():
         )
 
 
+@pytest.mark.requirement("REQ-115", "REQ-191")
 def test_each_retained_chain_is_one_kish_cluster():
     fixture = _fixture()
     counts = _count_call(jax_phantom, fixture)

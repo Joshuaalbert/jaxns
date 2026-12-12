@@ -3,15 +3,17 @@
 import ast
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = REPO_ROOT / "src" / "jaxns"
 
 REQUIRED_PATHS = (
-    "docs/design/INVARIANTS.md",
     "docs/design/REQUIREMENTS.md",
-    "cicd/coverage_record.json",
-    "cicd/non_invariant_test_coverage.json",
-    "cicd/pre_release_autochecks/check_all_invariants_covered.py",
+    "docs/design/paper.tex",
+    "docs/design/interface/run_pattern.py",
+    "docs/design/DEPENDENCIES.md",
+    "cicd/testing/requirement_coverage.py",
     "cicd/demos/README.md",
     "cicd/benchmarks/README.md",
     "cicd/system_tests/README.md",
@@ -81,12 +83,14 @@ def _has_shape_comment(lines: list[str], node: ast.AnnAssign) -> bool:
     return "# [" in declaration or "# ..." in declaration
 
 
+@pytest.mark.requirement("REQ-001", "REQ-002", "REQ-005", "REQ-021")
 def test_required_cicd_and_design_paths_exist() -> None:
     """The lifecycle structure must remain complete and discoverable."""
     missing = [path for path in REQUIRED_PATHS if not (REPO_ROOT / path).is_file()]
     assert not missing, "Missing required CI/CD paths:\n" + "\n".join(missing)
 
 
+@pytest.mark.requirement("REQ-007")
 def test_array_dataclass_fields_have_shape_comments() -> None:
     """Array-bearing dataclass schemas remain readable without tracing code."""
     missing: list[str] = []
@@ -124,6 +128,7 @@ def test_array_dataclass_fields_have_shape_comments() -> None:
     )
 
 
+@pytest.mark.requirement("REQ-006")
 def test_production_dataclasses_preserve_declared_mutability() -> None:
     """Scientific containers stay frozen; declared configuration stays slotted."""
     invalid: list[str] = []
