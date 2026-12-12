@@ -71,31 +71,6 @@
       "path": "cicd/tests/test_results_plotting.py",
       "reason": "utility_behavior"
     },
-    "test_batch_group_ignores_direction_diagnostics_but_not_geometry": {
-      "note": "Checks the concrete worker specialization key and protects the premise that observational GMM counters cannot affect a constrained-sampling call.",
-      "path": "cicd/tests/test_distributed_runtime.py",
-      "reason": "implementation_regression"
-    },
-    "test_component_eligibility_uses_fitted_mean_likelihood": {
-      "note": "Checks the selected fitted-component eligibility proxy at the component mean rather than an independent scientific contract.",
-      "path": "cicd/tests/test_constrained_sampler.py",
-      "reason": "implementation_formula"
-    },
-    "test_component_selection_uses_contour_trimmed_volume_in_dimension": {
-      "note": "Checks the selected contour-trimmed ellipsoid-volume weighting formula used by the direction heuristic.",
-      "path": "cicd/tests/test_constrained_sampler.py",
-      "reason": "implementation_formula"
-    },
-    "test_disabled_ellipsoidal_directions_are_exact_isotropic_fallback": {
-      "note": "Checks the concrete state switch from retained GMM geometry to the isotropic direction implementation.",
-      "path": "cicd/tests/test_constrained_sampler.py",
-      "reason": "architecture_boundary"
-    },
-    "test_distributed_directions_change_only_at_drained_boundaries": {
-      "note": "Checks the selected distributed-state boundary for changing retained direction geometry without provisional work.",
-      "path": "cicd/tests/test_distributed_core.py",
-      "reason": "architecture_boundary"
-    },
     "test_supervisor_validates_atomic_task_group_before_queue_mutation": {
       "note": "Checks transactional validation of the current multipart task protocol before its retry table is mutated.",
       "path": "cicd/tests/test_distributed_runtime.py",
@@ -109,11 +84,6 @@
     "test_incompatible_worker_is_rejected_before_model_registration": {
       "note": "Checks the concrete Python/JAXNS/JAX/JAXLIB/x64/dtype compatibility handshake before Cloudpickle transfer.",
       "path": "cicd/tests/test_distributed_runtime.py",
-      "reason": "architecture_boundary"
-    },
-    "test_ellipsoidal_direction_jit_vmap_uses_eligible_geometry": {
-      "note": "Checks the current compiled direction-kernel batching and eligible-geometry selection wiring.",
-      "path": "cicd/tests/test_constrained_sampler.py",
       "reason": "architecture_boundary"
     },
     "test_continuation_outer_jit_captures_registered_function_args": {
@@ -131,11 +101,6 @@
       "path": "cicd/tests/test_constrained_sampler.py",
       "reason": "architecture_boundary"
     },
-    "test_slice_continuations_preserve_gmm_direction_law": {
-      "note": "Checks that transition-ordered ellipsoidal direction generation remains numerically equivalent to the complete-chain reference path.",
-      "path": "cicd/tests/test_constrained_sampler.py",
-      "reason": "implementation_regression"
-    },
     "test_state_to_result_excludes_storage_tail_likelihood_counts": {
       "note": "Checks that fixed-capacity storage padding cannot enter the current result-level likelihood or phantom accounting reductions.",
       "path": "cicd/tests/test_state.py",
@@ -145,21 +110,6 @@
       "note": "Checks that masked physical padding cannot contaminate the current fixed-shape GMM implementation.",
       "path": "cicd/tests/test_em_gmm.py",
       "reason": "implementation_regression"
-    },
-    "test_sampler_data_warm_update_retains_geometry_after_failed_fit": {
-      "note": "Checks the current warm-fit state representation and its recovery from a singular candidate geometry.",
-      "path": "cicd/tests/test_multi_ellipsoid.py",
-      "reason": "implementation_regression"
-    },
-    "test_sampler_data_uses_gaussian_mean_height_without_sample_hull": {
-      "note": "Checks the selected responsibility-weighted reconstruction of fitted likelihood height at a component mean.",
-      "path": "cicd/tests/test_multi_ellipsoid.py",
-      "reason": "implementation_formula"
-    },
-    "test_state_merge_keeps_recent_geometry_and_cumulative_direction_work": {
-      "note": "Checks the concrete state-merge policy for sampler geometry and internal direction-work counters.",
-      "path": "cicd/tests/test_state.py",
-      "reason": "architecture_boundary"
     },
     "test_warm_weighted_fit_matches_numpy_reference": {
       "note": "Checks numerical parity between the accelerated weighted GMM update and its pure NumPy reference.",
@@ -841,20 +791,10 @@
       "path": "cicd/tests/test_core.py",
       "reason": "runtime_architecture"
     },
-    "test_disabled_retained_fit_matches_plain_isotropic_key_stream": {
-      "note": "Checks the concrete compiled branch used when retained GMM geometry is disabled, including exact isotropic random-key routing.",
-      "path": "cicd/tests/test_constrained_sampler.py",
-      "reason": "implementation_regression"
-    },
     "test_reservoir_rank_lookup_matches_dense_reference": {
       "note": "Checks numerical parity between the compact reservoir rank lookup and the superseded dense proposal-by-reservoir mask.",
       "path": "cicd/tests/test_core.py",
       "reason": "reference_parity"
-    },
-    "test_sampler_data_ignores_zero_weight_nonfinite_height_observation": {
-      "note": "Checks the current masked component-height regression avoids an indeterminate zero-weight product without changing supported observations.",
-      "path": "cicd/tests/test_multi_ellipsoid.py",
-      "reason": "implementation_regression"
     },
     "test_resample_indices_uniform_with_replacement": {
       "note": "Checks uniform sampling with replacement includes every index, including zero, for singleton and larger populations through JIT.",
@@ -995,6 +935,61 @@
       "path": "cicd/tests/test_audit_regressions.py",
       "reason": "configuration_contract",
       "note": "Unwrapping JIT must preserve ordinary Python decorators that change the model likelihood."
+    },
+    "test_slice_bounds_intersect_cube_faces": {
+      "note": "Checks analytic line-cube intervals at interior points, faces and corners, including signed zero direction components and structured coordinates in both precisions.",
+      "path": "cicd/tests/test_slice_bounds.py",
+      "reason": "utility_behavior"
+    },
+    "test_face_slice_proposals_explore_valid_chord": {
+      "note": "Regresses exact-face seed trapping by checking full-chord movement under a constant likelihood; boundary seeds are not a stationary ensemble.",
+      "path": "cicd/tests/test_slice_bounds.py",
+      "reason": "utility_behavior"
+    },
+    "test_boundary_seeds_escape_in_scalar_and_continued_chains": {
+      "note": "Checks that ordinary and covariance chains escape cube-face seeds in scalar and continuation execution with matching outputs and evaluation counts.",
+      "path": "cicd/tests/test_slice_bounds.py",
+      "reason": "utility_behavior"
+    },
+    "test_differential_chords_use_two_distinct_eligible_other_points": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks strict eligibility, seed exclusion and non-replacement donor selection."
+    },
+    "test_hessian_angular_density_matches_dense_precision_and_flat_fallback": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks the angular density and nonfinite-curvature policy against the direct matrix formula."
+    },
+    "test_invalid_weighted_allocations_fail_before_dispatch": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks API validation for unknown, negative, empty and nonfinite allocation weights."
+    },
+    "test_legacy_state_loads_without_reactivating_fitted_directions": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks migration of the retired GMM field on saved state."
+    },
+    "test_mixed_allocation_blends_unrounded_gaps_and_keeps_uniform_tail": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks the normalized mixture and its projection beyond the observed contours."
+    },
+    "test_observed_peak_is_frozen_in_the_dispatched_hessian_request": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks use of the largest observed classic at dispatch rather than the selected seed."
+    },
+    "test_reflection_retraces_faces_seams_and_zero_gradients": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks phase-space time reversal at Euclidean faces and periodic seams."
+    },
+    "test_whitening_uses_strict_classics_and_freezes_until_efold": {
+      "path": "cicd/tests/test_gradient_sampling.py",
+      "reason": "configuration_contract",
+      "note": "Checks fit population, unbiased covariance, isotropic core and refresh threshold."
     }
   }
 }

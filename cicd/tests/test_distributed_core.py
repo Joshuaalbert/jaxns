@@ -168,37 +168,6 @@ def test_distributed_to_state_rejects_unfinished_work():
             unfinished.to_state()
 
 
-def test_distributed_directions_change_only_at_drained_boundaries():
-    """Direction geometry is scientific state, never in-flight task state."""
-    runner = DistributedNestedSampler(
-        model=make_toy_model(),
-        coordinator_port=5555,
-        root_allocation_degree=4,
-        initial_capacity=8,
-    )
-    assert runner._resolve_config(runner.model, (), None).delta_K == 4
-    checkpoint = _local_checkpoint(runner, jax.random.PRNGKey(246))
-
-    fitted = checkpoint.fit_gmm_directions(
-        num_iterations=3,
-        iso_prob=0.01,
-    )
-    assert fitted.state.sampler_data.centres.shape == (1, 1)
-    assert bool(fitted.state.sampler_data.enabled)
-    isotropic = fitted.iso_directions()
-    assert not bool(isotropic.state.sampler_data.enabled)
-    restored = isotropic.gmm_directions()
-    assert bool(restored.state.sampler_data.enabled)
-
-    active = dataclasses.replace(restored, depth_active=True)
-    with pytest.raises(RuntimeError, match="drained distributed state"):
-        active.fit_gmm_directions()
-    with pytest.raises(RuntimeError, match="drained distributed state"):
-        active.iso_directions()
-    with pytest.raises(RuntimeError, match="drained distributed state"):
-        active.gmm_directions()
-
-
 @pytest.mark.parametrize("zero_log_likelihood", [-jnp.inf, jnp.nan])
 def test_distributed_initialisation_dispatches_every_likelihood(zero_log_likelihood):
     model = Model(half_prior_model)
@@ -452,8 +421,8 @@ def _batch() -> ConstrainedSampleBatch:
             valid_mask=jnp.zeros((3,), dtype=bool),
             log_L=jnp.zeros((3, 0)),
         ),
-        num_directions=jnp.zeros((3,), dtype=jnp.int32),
-        num_isotropic=jnp.zeros((3,), dtype=jnp.int32),
+
+
     )
 
 
@@ -585,8 +554,8 @@ def test_distributed_continuation_returns_to_heap_not_dispatch_window():
             valid_mask=jnp.zeros((1,), dtype=bool),
             log_L=jnp.zeros((1, 0)),
         ),
-        num_directions=jnp.zeros((1,), dtype=jnp.int32),
-        num_isotropic=jnp.zeros((1,), dtype=jnp.int32),
+
+
     )
     accepted = _accept_task(
         state,
@@ -622,7 +591,6 @@ def test_distributed_checkpoint_preserves_unreturned_task_and_keys():
             U0=jnp.asarray([0.3, 0.7, 0.3]),
             log_L0=jnp.asarray([0.0, 1.0, 0.0]),
         ),
-        sampler_data=None,
     )
     reservations = _change_reservations(
         ReservationState.empty(6),
@@ -688,7 +656,6 @@ def test_growth_preserves_pending_payload_and_logical_depth():
             U0=state.samples.U_samples[1:2],
             log_L0=state.samples.log_likelihoods[1:2],
         ),
-        sampler_data=None,
     )
     checkpoint = DistributedState(
         state=state,
@@ -1236,7 +1203,6 @@ def test_worker_request_uses_scalar_and_vmap_paths_above_strict_contour():
                 U0=seed_u[:width],
                 log_L0=seed_log_likelihood[:width],
             ),
-            sampler_data=None,
         )
         return jax.jit(
             lambda value: sample_request(sampler, value, model=model)

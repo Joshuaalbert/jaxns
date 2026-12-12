@@ -5,12 +5,13 @@ import time
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 from jaxctx import CtxParams
 
+from jaxns.algorithm.allocation import AllocationChoice, ResolvedAllocation
 from jaxns.algorithm.depth import (
     MAX_SAMPLES_REACHED,
     _continuation_storage_full,
@@ -56,7 +57,7 @@ def _ensure_thread_schedule(
         depth_cond: DepthCondition,
         *,
         replacement_width: int,
-        allocation_target: str,
+        allocation_target: ResolvedAllocation,
         root_degree: int,
         delta_K: int,
 ) -> State:
@@ -108,11 +109,7 @@ class NestedSampler(PureDataclassPytree):
     sampler: AbstractSampler | None = None
     depth_condition: DepthCondition | None = None
     collect_phantom_samples: bool = False
-    allocation_target: Literal[
-        "uniform",
-        "evidence_improving",
-        "posterior_improving",
-    ] = "uniform"
+    allocation_target: AllocationChoice = "uniform"
     delta_K: int | None = None
     initial_capacity: int | None = None
     unlimited_samples: bool = False
@@ -210,6 +207,7 @@ class NestedSampler(PureDataclassPytree):
         )
         return dataclasses.replace(
             state,
+            covariance_data=config.sampler.initialise_covariance(config.dimension),
             random_key=run_key,
             goal_key=run_key,
             # Initialisation is a Python goal boundary. Marking it this way
@@ -410,6 +408,7 @@ class NestedSampler(PureDataclassPytree):
         the caller. Both entry points retain the same schedule and random keys
         at physical interruptions, and commit a finished depth exactly once.
         """
+        state = state.with_sampler_geometry(config.sampler, config.dimension)
         if depth_cond is None:
             depth_cond = self.depth_condition
         if key is not None:
@@ -451,7 +450,7 @@ class NestedSampler(PureDataclassPytree):
                         state,
                         depth_cond,
                         replacement_width=int(config.replacement_width),
-                        allocation_target=self.allocation_target,
+                        allocation_target=config.allocation_target,
                         root_degree=int(config.root_allocation_degree),
                         delta_K=int(config.delta_K),
                     )

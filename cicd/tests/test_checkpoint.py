@@ -365,7 +365,6 @@ def test_complete_distributed_pending_state_round_trips_without_task_loss(
             U0=jnp.asarray([0.4]),
             log_L0=jnp.asarray([0.0]),
         ),
-        sampler_data=None,
     )
     task_work = CoreWorkBatch(
         valid=jnp.asarray([True]),

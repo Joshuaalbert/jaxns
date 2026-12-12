@@ -134,7 +134,6 @@ def test_distributed_worker_replays_the_configured_periodic_sampler():
             U0=seeds,
             log_L0=log_likelihoods,
         ),
-        sampler_data=None,
     )
 
     first = restored.sampler.get_samples(

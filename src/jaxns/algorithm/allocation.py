@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Literal, cast, get_args
+import math
+from typing import Literal, NamedTuple, cast, get_args
 
 import numpy as np
 from jax import numpy as jnp
@@ -23,6 +24,43 @@ AllocationTarget = Literal[
     "posterior_improving",
 ]
 SUPPORTED_ALLOCATION_TARGETS = frozenset(get_args(AllocationTarget))
+
+
+class AllocationWeights(NamedTuple):
+    """Normalized weights in a fixed, hashable order for JIT planning."""
+
+    uniform: float
+    evidence_improving: float
+    posterior_improving: float
+
+
+AllocationChoice = AllocationTarget | dict[AllocationTarget, float]
+ResolvedAllocation = AllocationTarget | AllocationWeights
+
+
+def resolve_allocation(choice: AllocationChoice) -> ResolvedAllocation:
+    """Validate a public strategy or mixture before tracing a schedule."""
+    if type(choice) is str:
+        return validate_allocation_target(choice)
+    if type(choice) is not dict:
+        raise TypeError("allocation_target must be a strategy name or a dictionary of weights.")
+    for name, weight in choice.items():
+        validate_allocation_target(name)
+        scalar = np.asarray(weight)
+        if scalar.ndim != 0 or scalar.dtype.kind not in "iuf":
+            raise TypeError("Allocation weights must be real numbers.")
+        if not math.isfinite(weight) or weight < 0:
+            raise ValueError("Allocation weights must be finite and nonnegative.")
+    largest = max(choice.values(), default=0.0)
+    if not largest:
+        raise ValueError("At least one allocation weight must be positive.")
+    positive = [name for name, weight in choice.items() if weight > 0]
+    if len(positive) == 1:
+        return positive[0]
+    # Scale first so two finite weights near the largest float cannot overflow.
+    values = [choice.get(name, 0.0) / largest for name in get_args(AllocationTarget)]
+    total = math.fsum(values)
+    return AllocationWeights(*(value / total for value in values))
 
 
 @dataclasses.dataclass(slots=True, frozen=True)
@@ -244,7 +282,7 @@ def normalise_allocation_utility(
 
 
 def integer_allocation_gap(
-        allocation_target: AllocationTarget,
+        allocation_target: AllocationChoice | AllocationWeights,
         current_K: IntArray,
         root_out_degree: IntArray,
         depth_iteration: IntArray,
@@ -260,32 +298,28 @@ def integer_allocation_gap(
     iteration. Keeping these equations separate prevents a utility curve from
     accidentally becoming an ever-growing absolute target.
     """
-    allocation_target = validate_allocation_target(allocation_target)
+    if type(allocation_target) is not AllocationWeights:
+        allocation_target = resolve_allocation(allocation_target)
     _validate_delta_K(delta_K)
     if valid is None:
         valid = jnp.ones_like(unit_peak_utility, dtype=mp_policy.bool_dtype)
+    uniform_target = jnp.asarray(root_out_degree, mp_policy.count_dtype) + (
+        jnp.asarray(delta_K, mp_policy.count_dtype)
+        * jnp.asarray(depth_iteration, mp_policy.count_dtype)
+    )
+    uniform_gap = jnp.maximum(uniform_target - current_K, 0)
     if allocation_target == "uniform":
-        target_K = (
-            jnp.asarray(root_out_degree, dtype=mp_policy.count_dtype)
-            + jnp.asarray(delta_K, dtype=mp_policy.count_dtype)
-            * jnp.asarray(depth_iteration, dtype=mp_policy.count_dtype)
-        )
-        gap = jnp.maximum(target_K - current_K, 0)
-    else:
-        scaled = (
-            jnp.asarray(delta_K, dtype=mp_policy.measure_dtype)
-            * jnp.asarray(
-                unit_peak_utility,
-                dtype=mp_policy.measure_dtype,
-            )
-        )
-        gap = jnp.ceil(scaled).astype(mp_policy.count_dtype)
-    return jnp.where(valid, gap, jnp.asarray(0, dtype=gap.dtype))
+        return jnp.where(valid, uniform_gap, 0)
+    # The utility argument contains only the weighted evidence/posterior
+    # profiles. Uniform adds its fraction of the existing absolute deficit.
+    uniform = allocation_target.uniform if type(allocation_target) is AllocationWeights else 0.0
+    scaled = uniform * uniform_gap + delta_K * unit_peak_utility
+    return jnp.where(valid, jnp.ceil(scaled), 0).astype(mp_policy.count_dtype)
 
 
 def build_allocation_plan(
         state: State,
-        allocation_target: AllocationTarget,
+        allocation_target: AllocationChoice | AllocationWeights,
         depth_iteration: IntArray,
         delta_K: IntArray,
         root_out_degree: IntArray | None = None,
@@ -294,7 +328,8 @@ def build_allocation_plan(
         block_state: BlockState | None = None,
 ) -> AllocationPlan:
     """Build the block-level allocation gap for one depth iteration."""
-    allocation_target = validate_allocation_target(allocation_target)
+    if type(allocation_target) is not AllocationWeights:
+        allocation_target = resolve_allocation(allocation_target)
     _validate_delta_K(delta_K)
     if posterior_utility not in ("exact", "conservative"):
         raise ValueError(
@@ -319,58 +354,35 @@ def build_allocation_plan(
         valid=block_state.valid,
     )
 
-    if allocation_target == "uniform":
-        unit_peak_utility = jnp.where(
-            block_state.valid,
-            jnp.ones_like(
-                block_state.log_L_blocks,
-                dtype=mp_policy.measure_dtype,
-            ),
-            jnp.zeros_like(
-                block_state.log_L_blocks,
-                dtype=mp_policy.measure_dtype,
-            ),
-        )
-    elif allocation_target == "evidence_improving":
-        utility = evidence_improvement_utility(
-            log_L_blocks=block_state.log_L_blocks,
-            volume_path=volume_path,
-            alpha_gt=concentrations.alpha_gt,
-            beta_gt=concentrations.alpha_eq + concentrations.alpha_lt,
-            valid=block_state.valid,
-        )
-        unit_peak_utility = normalise_allocation_utility(
-            utility,
-            valid=block_state.valid,
-        )
+    if type(allocation_target) is AllocationWeights:
+        weights = allocation_target
     else:
+        weights = AllocationWeights(
+            *(float(allocation_target == name) for name in get_args(AllocationTarget))
+        )
+    valid = block_state.valid
+    utility = jnp.zeros_like(volume_path.X)
+    if weights.evidence_improving:
+        evidence = evidence_improvement_utility(
+            block_state.log_L_blocks, volume_path, concentrations.alpha_gt,
+            concentrations.alpha_eq + concentrations.alpha_lt, valid,
+        )
+        utility += weights.evidence_improving * normalise_allocation_utility(evidence, valid)
+    if weights.posterior_improving:
         shell_weights = (
-                _stable_likelihood_from_log_L(
-                    block_state.log_L_blocks,
-                    valid=block_state.valid,
-                )
-                * volume_path.shell_mass
+            _stable_likelihood_from_log_L(block_state.log_L_blocks, valid) * volume_path.shell_mass
         )
-        utility = posterior_improvement_utility(
-            volume_path=volume_path,
-            shell_weights=shell_weights,
-            valid=block_state.valid,
-            conservative=posterior_conservative,
+        posterior = posterior_improvement_utility(
+            volume_path, shell_weights, valid, conservative=posterior_conservative,
         )
-        unit_peak_utility = normalise_allocation_utility(
-            utility,
-            valid=block_state.valid,
-        )
-
+        utility += weights.posterior_improving * normalise_allocation_utility(posterior, valid)
+    # Uniform requests an absolute population, the two utilities fresh
+    # increments. Mix the unrounded deficits, then round the request only once.
     gap = integer_allocation_gap(
-        allocation_target=allocation_target,
-        current_K=block_state.incoming_K,
-        root_out_degree=root_out_degree,
-        depth_iteration=depth_iteration,
-        delta_K=delta_K,
-        unit_peak_utility=unit_peak_utility,
-        valid=block_state.valid,
+        allocation_target, block_state.incoming_K, root_out_degree, depth_iteration,
+        delta_K, utility, valid,
     )
+    unit_peak_utility = utility + weights.uniform * valid
     return AllocationPlan(
         target_K=block_state.incoming_K + gap,
         current_K=block_state.incoming_K,

@@ -6,18 +6,12 @@ import numpy as np
 from jax import numpy as jnp
 from jax import vmap
 from jax._src.scipy.special import gammaln
-from jax.scipy.special import logsumexp
 
 from jaxns.mixed_precision import mp_policy
 from jaxns.optional import import_matplotlib
 from jaxns.pytree import PureDataclassPytree
-from jaxns.sampling.gmm import (
-    GaussianMixture,
-    e_step,
-    fit_gmm,
-    initialise_gmm,
-)
-from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey, UType
+from jaxns.sampling.gmm import GaussianMixture
+from jaxns.types import BoolArray, FloatArray, IntArray, UType
 
 
 class EllipsoidParams(NamedTuple):
@@ -28,7 +22,7 @@ class EllipsoidParams(NamedTuple):
 
 @dataclasses.dataclass(slots=True, frozen=True)
 class SamplerData(PureDataclassPytree):
-    """Persistent fitted-likelihood geometry used only by the sampler."""
+    """Legacy pickle schema for reading v3 states saved with fitted GMM directions."""
 
     mixture: GaussianMixture
     centres: FloatArray  # [K, D]
@@ -46,60 +40,6 @@ class SamplerData(PureDataclassPytree):
 
 
 SamplerData.register_pytree()
-
-
-def empty_sampler_data(
-        num_components: int,
-        dimension: int,
-) -> SamplerData:
-    """Create fixed-shape invalid geometry for an isotropic startup."""
-    centres = jnp.zeros(
-        (num_components, dimension),
-        mp_policy.measure_dtype,
-    )
-    covariances = jnp.repeat(
-        jnp.eye(dimension, dtype=mp_policy.measure_dtype)[None, :, :],
-        num_components,
-        axis=0,
-    )
-    valid = jnp.zeros((num_components,), mp_policy.bool_dtype)
-    mixture = GaussianMixture(
-        centres=centres,
-        covariances=covariances,
-        log_masses=jnp.full(
-            (num_components,),
-            -jnp.inf,
-            mp_policy.measure_dtype,
-        ),
-        valid=valid,
-    )
-    return SamplerData(
-        mixture=mixture,
-        centres=centres,
-        radii=jnp.zeros_like(centres),
-        rotations=jnp.repeat(
-            jnp.eye(dimension, dtype=mp_policy.measure_dtype)[None, :, :],
-            num_components,
-            axis=0,
-        ),
-        log_volumes=jnp.full(
-            (num_components,),
-            -jnp.inf,
-            mp_policy.measure_dtype,
-        ),
-        log_L_at_mean=jnp.full(
-            (num_components,),
-            -jnp.inf,
-            mp_policy.measure_dtype,
-        ),
-        valid=valid,
-        enabled=jnp.asarray(False, mp_policy.bool_dtype),
-        iso_prob=jnp.asarray(1.0, mp_policy.measure_dtype),
-        num_samples=jnp.asarray(0, mp_policy.count_dtype),
-        num_updates=jnp.asarray(0, mp_policy.count_dtype),
-        num_directions=jnp.asarray(0, mp_policy.count_dtype),
-        num_isotropic=jnp.asarray(0, mp_policy.count_dtype),
-    )
 
 
 def log_ellipsoid_volume(radii):
@@ -183,235 +123,6 @@ def ellipsoid_params(points: UType, mask: FloatArray) -> EllipsoidParams:
     radii *= jnp.sqrt(rho_max)
 
     return EllipsoidParams(mu=mu, radii=radii, rotation=rotation)
-
-
-def _component_ellipsoid(
-        points: FloatArray,
-        log_L: FloatArray,
-        centre: FloatArray,
-        covariance: FloatArray,
-        weights: FloatArray,
-) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray, BoolArray]:
-    """Fit one Gaussian likelihood ellipsoid without a sample hull."""
-    dimension = covariance.shape[0]
-    total = jnp.sum(weights)
-    square_total = jnp.sum(jnp.square(weights))
-    effective = jnp.square(total) / jnp.maximum(
-        square_total,
-        jnp.finfo(weights.dtype).eps,
-    )
-    eigenvalues = jnp.linalg.eigvalsh(covariance)
-    largest_eigenvalue = jnp.max(eigenvalues)
-    well_conditioned = (
-        (largest_eigenvalue > 0.0)
-        & (
-            jnp.min(eigenvalues)
-            > jnp.finfo(covariance.dtype).eps
-            * dimension
-            * largest_eigenvalue
-        )
-    )
-    radii, rotation = covariance_to_rotational(covariance)
-    log_volume = log_ellipsoid_volume(radii)
-    distance = vmap(
-        lambda point: maha_ellipsoid(
-            point,
-            centre,
-            radii,
-            rotation,
-        )
-    )(points)
-    # For log L(U) = h - rho(U)^2 / 2, every stored observation estimates
-    # the component height h at its fitted mean. Responsibility-weighted
-    # regression uses the likelihood values themselves, so a narrow density
-    # component cannot invent an unsupported high likelihood through its
-    # normalizing determinant.
-    height_observations = log_L + 0.5 * distance  # [N]
-    height_mask = (  # [N]
-        (weights > 0.0) & jnp.isfinite(height_observations)
-    )
-    height_weights = jnp.where(height_mask, weights, 0.0)  # [N]
-    height_observations = jnp.where(
-        height_mask,
-        height_observations,
-        0.0,
-    )  # [N]
-    height_total = jnp.sum(height_weights)  # []
-    safe_height_total = jnp.maximum(
-        height_total,
-        jnp.finfo(weights.dtype).eps,
-    )  # []
-    log_L_at_mean = jnp.sum(
-        height_weights * height_observations
-    ) / safe_height_total  # []
-    finite = (  # []
-        jnp.all(jnp.isfinite(radii))
-        & jnp.all(radii > 0.0)
-        & jnp.all(jnp.isfinite(rotation))
-        & jnp.isfinite(log_volume)
-        & jnp.isfinite(log_L_at_mean)
-    )
-    valid = (  # []
-        finite
-        & well_conditioned
-        & (effective >= dimension + 1)
-        & (height_total > 0.0)
-    )
-    return radii, rotation, log_volume, log_L_at_mean, valid
-
-
-def update_sampler_data(
-        key: PRNGKey,
-        data: SamplerData,
-        points: FloatArray,
-        log_L: FloatArray,
-        log_sample_weights: FloatArray,
-        mask: BoolArray,
-        num_samples: IntArray,
-        *,
-        n_iters: int,
-        iso_prob: float,
-        regularisation: float,
-) -> SamplerData:
-    """Fit a likelihood GMM from the complete current classic population.
-
-    A failed candidate cannot poison a running sampler. Valid old component
-    geometry survives an empty or singular candidate. The fitted mixture is a
-    normalized posterior-density proxy in homogeneous U-space. Stored
-    likelihood values then calibrate every component on the likelihood scale.
-    """
-    # Warm refinement reuses the fitted likelihood surrogate. The first fit
-    # uses deterministic posterior-mass quantiles, so this explicit state
-    # operation consumes no nested-sampling randomness.
-    initial = jax.lax.cond(
-        jnp.any(data.mixture.valid),
-        lambda unused: data.mixture,
-        lambda unused: initialise_gmm(
-            key,
-            points,
-            data.centres.shape[0],
-            mask=mask,
-            log_sample_weights=log_sample_weights,
-            regularisation=regularisation,
-        ),
-        operand=None,
-    )
-    mixture, _, normalized_weights = fit_gmm(
-        key,
-        points,
-        data.centres.shape[0],
-        mask=mask,
-        log_sample_weights=log_sample_weights,
-        initial=initial,
-        n_iters=n_iters,
-        regularisation=regularisation,
-    )
-
-    log_responsibilities = e_step(
-        points,
-        mixture.centres,
-        mixture.covariances,
-        mixture.log_masses,
-        mask,
-    )  # [K, N]
-    component_weights = (
-        jnp.exp(log_responsibilities) * normalized_weights[None, :]
-    )  # [K, N]
-    components = jnp.arange(data.centres.shape[0], dtype=mp_policy.index_dtype)
-    candidate = vmap(
-        lambda component: _component_ellipsoid(
-            points,
-            log_L,
-            mixture.centres[component],
-            mixture.covariances[component],
-            component_weights[component],
-        )
-    )(components)
-    radii, rotations, log_volumes, log_L_at_mean, valid = candidate
-    centres = jnp.where(valid[:, None], mixture.centres, data.centres)
-    radii = jnp.where(valid[:, None], radii, data.radii)
-    rotations = jnp.where(valid[:, None, None], rotations, data.rotations)
-    log_volumes = jnp.where(valid, log_volumes, data.log_volumes)
-    log_L_at_mean = jnp.where(
-        valid,
-        log_L_at_mean,
-        data.log_L_at_mean,
-    )
-    combined_valid = valid | data.valid
-    any_candidate = jnp.any(valid)
-    candidate_data = SamplerData(
-        mixture=mixture,
-        centres=centres,
-        radii=radii,
-        rotations=rotations,
-        log_volumes=log_volumes,
-        log_L_at_mean=log_L_at_mean,
-        valid=combined_valid,
-        enabled=jnp.any(combined_valid),
-        iso_prob=jnp.asarray(iso_prob, mp_policy.measure_dtype),
-        num_samples=num_samples.astype(mp_policy.count_dtype),
-        num_updates=data.num_updates + jnp.asarray(1, mp_policy.count_dtype),
-        num_directions=data.num_directions,
-        num_isotropic=data.num_isotropic,
-    )
-    return jax.lax.cond(
-        any_candidate,
-        lambda unused: candidate_data,
-        lambda unused: data,
-        operand=None,
-    )
-
-
-def component_probabilities(
-        data: SamplerData,
-        log_L_constraint: FloatArray,
-) -> FloatArray:
-    """Return fitted super-level ellipsoid probabilities with shape ``[K]``."""
-    log_volumes, eligible = _trimmed_log_volumes(data, log_L_constraint)
-    logits = jnp.where(eligible, log_volumes, -jnp.inf)
-    normalizer = logsumexp(logits)
-    return jnp.where(eligible, jnp.exp(logits - normalizer), 0.0)
-
-
-def _trimmed_log_volumes(
-        data: SamplerData,
-        log_L_constraint: FloatArray,
-) -> tuple[FloatArray, BoolArray]:
-    """Trim fitted Gaussian ellipsoids at one likelihood high-water mark."""
-    height = data.log_L_at_mean - log_L_constraint
-    eligible = data.enabled & data.valid & (height > 0.0)
-    dimension = jnp.asarray(data.radii.shape[1], data.log_volumes.dtype)
-    radius_squared = 2.0 * jnp.maximum(height, 0.0)
-    log_volumes = (
-        data.log_volumes
-        + 0.5 * dimension * jnp.log(jnp.maximum(radius_squared, 1e-300))
-    )
-    return log_volumes, eligible
-
-
-def component_probabilities_reference(
-        log_volumes: np.ndarray,
-        log_L_at_mean: np.ndarray,
-        valid: np.ndarray,
-        enabled: bool,
-        log_L_constraint: float,
-        dimension: int,
-) -> np.ndarray:
-    """NumPy reference for fitted super-level ellipsoid selection."""
-    height = np.asarray(log_L_at_mean) - log_L_constraint
-    eligible = enabled & np.asarray(valid) & (height > 0.0)
-    if not np.any(eligible):
-        return np.zeros_like(log_volumes, dtype=float)
-    trimmed = np.asarray(log_volumes) + 0.5 * dimension * np.log(
-        2.0 * np.maximum(height, np.finfo(float).tiny)
-    )
-    shifted = np.where(
-        eligible,
-        trimmed - np.max(trimmed[eligible]),
-        -np.inf,
-    )
-    weights = np.exp(shifted)
-    return weights / np.sum(weights)
 
 
 def ellipsoid_to_circle(point: FloatArray, mu: FloatArray, radii: FloatArray, rotation: FloatArray) -> FloatArray:

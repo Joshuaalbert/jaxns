@@ -10,7 +10,15 @@ import numpy as np
 
 from jaxns.algorithm.race_tree import BlockState
 from jaxns.pytree import PureDataclassPytree
+from jaxns.shrinkage.classic import classic_dirichlet_concentrations
 from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey
+
+
+def source_log_volume(blocks: BlockState) -> FloatArray:
+    """Expected log-volume coordinates of the published seed population."""
+    masses = classic_dirichlet_concentrations(blocks)
+    total = masses.alpha_gt + masses.alpha_eq + masses.alpha_lt
+    return jnp.cumsum(jnp.where(blocks.valid, jnp.log(masses.alpha_gt) - jnp.log(total), 0.))
 
 
 def _resize_vector(
@@ -203,6 +211,7 @@ class ThreadSchedule(PureDataclassPytree):
 
     block_state: BlockState
     seed_block_state: BlockState
+    seed_log_x: FloatArray  # [G] expected log volume of the frozen seed source
     start_block: IntArray  # [G] compressed thread-run starts
     terminal_block: IntArray  # [G] compressed thread-run terminals
     multiplicity: IntArray  # [G] number of identical T(a, b) threads
@@ -243,6 +252,14 @@ class ThreadSchedule(PureDataclassPytree):
     source_num_samples: IntArray  # []
     active: BoolArray  # []
 
+    @classmethod
+    def unflatten(cls, aux_data, children):
+        fields = children[0]
+        if "seed_log_x" not in fields:
+            fields = dict(fields, seed_log_x=source_log_volume(fields["seed_block_state"]))
+            children = [fields]
+        return cls.build_unflatten(aux_data, children)
+
     def resize(self, size: int) -> ThreadSchedule:
         """Pad frozen lookups so a resumed compiled carry has one shape.
 
@@ -265,6 +282,7 @@ class ThreadSchedule(PureDataclassPytree):
             start_block=_resize_vector(self.start_block, size, 0),
             terminal_block=_resize_vector(self.terminal_block, size, 0),
             multiplicity=_resize_vector(self.multiplicity, size, 0),
+            seed_log_x=_resize_vector(self.seed_log_x, size, -jnp.inf),
             target_K=_resize_vector(self.target_K, size, 0),
             seed_count=_resize_vector(self.seed_count, size, 0),
             previous_seedable=_resize_vector(

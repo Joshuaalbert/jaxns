@@ -7,6 +7,11 @@ from typing import Literal
 import jax.numpy as jnp
 from jaxctx import CtxParams
 
+from jaxns.algorithm.allocation import (
+    AllocationChoice,
+    ResolvedAllocation,
+    resolve_allocation,
+)
 from jaxns.constrained_sampler import AbstractSampler, UniDimSliceSampler
 from jaxns.depth_condition import DepthCondition
 from jaxns.mixed_precision import mp_policy
@@ -14,9 +19,6 @@ from jaxns.model import Model
 
 SAMPLES_PER_ROOT = 1000
 INITIAL_BATCHES = 64
-AllocationTarget = Literal[
-    "uniform", "evidence_improving", "posterior_improving",
-]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -29,6 +31,8 @@ class ResolvedRunConfig:
     sampler: AbstractSampler
     num_phantom_samples: int
     initial_capacity: int
+    allocation_target: ResolvedAllocation
+    dimension: int
     delta_K: int
 
 
@@ -62,7 +66,7 @@ def resolve_run_config(
         max_samples: int | None,
         sampler: AbstractSampler | None,
         collect_phantom_samples: bool,
-        allocation_target: AllocationTarget,
+        allocation_target: AllocationChoice,
         delta_K: int | None,
         initial_capacity: int | None,
         unlimited_samples: bool,
@@ -87,10 +91,7 @@ def resolve_run_config(
         # Match v2's robust default number of independent Markov chains.
         # Merely recording phantoms must not change the sampled race tree.
         root_degree = max(1, 30 * U_ndims)
-    if allocation_target not in (
-        "uniform", "evidence_improving", "posterior_improving",
-    ):
-        raise ValueError("Unknown allocation_target.")
+    allocation_target = resolve_allocation(allocation_target)
     if execution == "distributed" and replacement_width is not None:
         raise ValueError("Distributed execution has no replacement_width.")
     if execution == "local" and replacement_width is None:
@@ -146,6 +147,8 @@ def resolve_run_config(
         initial_capacity = min(initial_capacity, max_samples)
 
     return ResolvedRunConfig(
+        allocation_target=allocation_target,
+        dimension=U_ndims,
         root_allocation_degree=int(root_degree),
         replacement_width=(
             None if replacement_width is None else int(replacement_width)

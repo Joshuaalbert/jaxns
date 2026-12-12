@@ -24,7 +24,7 @@ than compatibility-only facades.
 | Package | Ownership |
 | --- | --- |
 | `algorithm/` | Allocation targets, stationary seed selection, race-tree blocks, initial state construction, the complete pure-JAX depth loop, and host growth of transient scheduling storage. |
-| `sampling/` | Request schemas, scalar/vmapped batching, slice transitions, continuation scheduling, GMM fitting, and ellipsoidal geometry. |
+| `sampling/` | Request schemas, scalar/vmapped batching, slice transitions, continuation scheduling, contour covariance, exact Hessian directions, and midpoint reflections. |
 | `shrinkage/` | Classic Bayesian shrinkage, phantom-conditioned Monte Carlo evidence, the independent reference implementation, and block expectation estimates. |
 | `runtime/` | Distributed configuration, transport protocol, worker sessions, coordinator/client processes, and node/worker lifecycle. |
 | `diagnostics/` | Presentation, plotting, and brute-force scientific reference calculations. |

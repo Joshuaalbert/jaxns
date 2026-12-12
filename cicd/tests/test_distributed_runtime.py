@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import os
@@ -39,7 +38,7 @@ from jaxns.distributed_core import (
     DistributedState,
 )
 from jaxns.model import Model
-from jaxns.runtime.client import SupervisorClient, _sampler_batch_group
+from jaxns.runtime.client import SupervisorClient
 from jaxns.runtime.config import (
     WorkerConfig,
     load_runtime_config,
@@ -66,10 +65,6 @@ from jaxns.runtime.protocol import (
 from jaxns.runtime.session import WorkerSession
 from jaxns.runtime.worker import _fence_process
 from jaxns.samples import SeedPoint
-from jaxns.sampling.batching import (
-    sample_request,
-)
-from jaxns.sampling.ellipsoid import empty_sampler_data
 from jaxns.sampling.protocol import (
     ConstrainedSampleRequest,
 )
@@ -125,65 +120,6 @@ def test_zero_plateau_evidence_in_real_worker_processes(tmp_path, zero_log_likel
             )
     finally:
         _cli(config_path, "down")
-
-
-def test_batch_group_ignores_direction_diagnostics_but_not_geometry():
-    data = empty_sampler_data(num_components=2, dimension=1)
-    data = dataclasses.replace(
-        data,
-        radii=jnp.ones_like(data.radii),
-        log_volumes=jnp.zeros_like(data.log_volumes),
-        log_L_at_mean=jnp.zeros_like(data.log_L_at_mean),
-        valid=jnp.ones_like(data.valid),
-        enabled=jnp.asarray(True),
-        iso_prob=jnp.asarray(0.0),
-    )
-    diagnostics = dataclasses.replace(
-        data,
-        num_samples=jnp.asarray(100),
-        num_updates=jnp.asarray(4),
-        num_directions=jnp.asarray(500),
-        num_isotropic=jnp.asarray(5),
-    )
-    geometry = dataclasses.replace(
-        data,
-        radii=2.0 * data.radii,
-    )
-
-    assert _sampler_batch_group(data) == _sampler_batch_group(diagnostics)
-    assert _sampler_batch_group(data) != _sampler_batch_group(geometry)
-
-    # Protect the premise behind that grouping rule: diagnostic fields must
-    # remain observational and cannot enter the worker's direction law.
-    model = make_toy_model()
-    sampler = UniDimSliceSampler(
-        num_slices=2,
-    )
-    request = ConstrainedSampleRequest(
-        keys=jax.random.split(jax.random.PRNGKey(4), 1),
-        valid=jnp.asarray([True]),
-        from_root=jnp.asarray([False]),
-        log_L_constraints=jnp.asarray([-1.0]),
-        seed_points=SeedPoint(
-            U0=jnp.asarray([0.5]),
-            log_L0=jnp.asarray([-0.0625]),
-        ),
-        sampler_data=data,
-    )
-    reference = sample_request(sampler, request, model=model)
-    observed = sample_request(
-        sampler,
-        dataclasses.replace(request, sampler_data=diagnostics),
-        model=model,
-    )
-    assert all(
-        bool(jnp.array_equal(left, right))
-        for left, right in zip(
-            jax.tree.leaves(reference),
-            jax.tree.leaves(observed),
-            strict=True,
-        )
-    )
 
 
 def _free_tcp_port() -> int:
@@ -1139,7 +1075,6 @@ def test_real_pool_runs_scalar_vmap_retries_and_cli_lifecycle(tmp_path):
                         U0=jnp.full((1,), 0.5),
                         log_L0=jnp.full((1,), -0.0625),
                     ),
-                    sampler_data=None,
                 )
                 requests[task_id] = request
             client.submit(conformance_id, 1, requests[1])
@@ -1199,7 +1134,6 @@ def test_real_pool_runs_scalar_vmap_retries_and_cli_lifecycle(tmp_path):
                 U0=jnp.asarray([0.5]),
                 log_L0=jnp.asarray([-0.0625]),
             ),
-            sampler_data=None,
         )
         with SupervisorClient.from_config(config_path) as client:
             capacities = client.register(session_id, session)
@@ -1592,3 +1526,42 @@ def test_node_joins_runs_restarts_and_drains_over_tcp(tmp_path):
     finally:
         stopped = _cli(coordinator, "down", check=False)
         assert stopped.returncode == 0, stopped.stderr
+
+
+def test_gradient_and_population_samplers_run_on_real_workers(tmp_path):
+    """The registered sampler and frozen request geometry survive transport."""
+    from cicd.tests.test_core import TwoDimensionalModel
+    from jaxns.constrained_sampler import ReflectionSampler
+
+    config_path = tmp_path / "gradient-workers.toml"
+    _write_batch_config(config_path)
+    started = _cli(config_path, "up", check=False)
+    assert started.returncode == 0, started.stderr
+    try:
+        for kernel in (
+            UniDimSliceSampler(4, differential_probability=.4),
+            UniDimSliceSampler(3, use_exact_hessian=True),
+            ReflectionSampler(num_cycles=3, num_bounces=2),
+        ):
+            runner = DistributedNestedSampler(
+                model=TwoDimensionalModel(),
+                coordinator_port=load_runtime_config(config_path).network.port,
+                root_allocation_degree=6, max_samples=18, sampler=kernel,
+                allocation_target={"uniform": 1., "evidence_improving": 1.},
+                collect_phantom_samples=True,
+            )
+            state = runner.run_until_goal(
+                lambda s: int(s.goal_loop_iter) >= 1,
+                depth_cond=DepthCondition(dlogZ=jnp.asarray(.01)),
+                key=jax.random.PRNGKey(315),
+            ).state
+            n = int(state.num_samples)
+            assert n > 6
+            children = state.samples.phantom_samples.valid_mask[:n]
+            assert bool(jnp.any(children))
+            assert bool(jnp.all(jnp.where(children, state.samples.log_likelihoods[:n] >
+                                          state.samples.log_L_constraints[:n], True)))
+            if kernel.covariance_refresh() is not None:
+                assert int(state.covariance_data.num_updates) >= 1
+    finally:
+        _cli(config_path, "down")

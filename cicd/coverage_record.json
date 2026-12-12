@@ -174,7 +174,8 @@
     "test_resume_uses_stored_key_and_matches_uninterrupted_run",
     "test_unlimited_growth_matches_preallocated_scientific_continuation",
     "test_local_automatic_resume_matches_uninterrupted_random_stream",
-    "test_single_iteration_sigint_saves_and_resumes_exact_depth"
+    "test_single_iteration_sigint_saves_and_resumes_exact_depth",
+    "test_whitening_survives_checkpoint_growth_and_resume"
   ],
   "Automatic checkpoint resume restores exactly the last committed full run state, including its random stream and any retry-stable distributed work.": [
     "test_checkpoint_round_trip_publishes_manifest_after_complete_state",
@@ -192,8 +193,6 @@
     "test_missing_state_file_and_unsupported_schema_fail_clearly"
   ],
   "A state contains all scientific data and random-stream position needed to continue its run without hidden mutable sampler state.": [
-    "test_ellipsoidal_state_survives_checkpoint_growth_and_resume",
-    "test_user_stages_gmm_directions_between_uncertainty_goals",
     "test_distributed_resume_registers_the_checkpoint_model",
     "test_zero_plateau_survives_allocation_and_checkpoint_round_trip"
   ],
@@ -249,7 +248,8 @@
   ],
   "Every emitted classic child satisfies its recorded parent contour strictly.": [
     "test_worker_request_uses_scalar_and_vmap_paths_above_strict_contour",
-    "test_real_pool_runs_scalar_vmap_retries_and_cli_lifecycle"
+    "test_real_pool_runs_scalar_vmap_retries_and_cli_lifecycle",
+    "test_gradient_and_population_samplers_run_on_real_workers"
   ],
   "Retrying one logical sampling task preserves its original random choices and can change committed scientific state at most once.": [
     "test_two_missed_heartbeats_fence_lease_and_requeue",
@@ -311,13 +311,15 @@
     "test_runner_reuse_resolves_dimensions_from_each_runs_inputs"
   ],
   "A constrained-sampling transition leaves the parent constrained-prior distribution invariant.": [
-    "test_stationary_chains_preserve_classic_and_phantom_disk_marginals"
+    "test_stationary_chains_preserve_classic_and_phantom_disk_marginals",
+    "test_gradient_classics_and_phantoms_preserve_curved_uniform_band"
   ],
   "Likelihood-evaluation accounting for a generated sample counts every likelihood evaluation used to generate that sample and no evaluations belonging to another sample.": [
     "test_scalar_chain_counts_each_likelihood_evaluation_once",
     "test_slice_continuations_preserve_complete_chain_outputs",
     "test_slice_continuations_do_not_execute_scheduler_padding",
-    "test_root_draws_and_zero_contour_chains_have_different_support"
+    "test_root_draws_and_zero_contour_chains_have_different_support",
+    "test_gradient_modes_count_model_calls_and_preserve_cube_dtype"
   ],
   "Every classic sample has exactly one parent contour, while the sentinel root has no parent and has strictly positive out-degree.": [
     "test_completed_race_law_depends_on_edges_not_allocation_policy",
@@ -346,7 +348,8 @@
     "test_additional_retained_phantoms_leave_classic_run_invariant"
   ],
   "Retained phantom states have the constrained-prior marginal distribution of their cluster's parent contour.": [
-    "test_stationary_chains_preserve_classic_and_phantom_disk_marginals"
+    "test_stationary_chains_preserve_classic_and_phantom_disk_marginals",
+    "test_gradient_classics_and_phantoms_preserve_curved_uniform_band"
   ],
   "Phantom clusters treated as independent contributions originate from independently initialized stationary chains.": [
     "test_stationary_chains_preserve_classic_and_phantom_disk_marginals",

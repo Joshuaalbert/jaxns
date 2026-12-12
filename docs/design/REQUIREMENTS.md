@@ -109,9 +109,8 @@ properties that must hold independently of implementation live in
 - Requirement: The coordinator groups only tasks from the same session and direction-state
   specialization. A partial group may run after a short bounded fill interval so a wide worker
   cannot deadlock a sparsely populated queue.
-- Requirement: Direction-state batch compatibility includes every value that can affect the
-  worker's sampling law and excludes GMM fit bookkeeping and completed-chain diagnostic
-  counters; observational counter changes alone do not split an otherwise compatible batch.
+- Requirement: Workers group tasks with identical frozen direction geometry or Hessian peak.
+  Individual donor exclusions and stationary seed coordinates remain lane-specific.
 - Requirement: A worker executes complete constrained-sampling tasks and keeps their continuation
   state locally; individual likelihood evaluations inside data-dependent sampler loops never
   cross IPC.
@@ -214,8 +213,8 @@ properties that must hold independently of implementation live in
   canonical coordinates, and stores classic and phantom samples in the half-open unit cube.
 - Requirement: Static all-false periodic metadata preserves the exact ordinary sampler random-key
   schedule and compiled hot path without modulo operations or device mask materialisation.
-- Requirement: Periodic coordinates fail during sampler validation when combined with the current
-  Euclidean ellipsoidal direction model; toroidal direction geometry requires separate evidence.
+- Requirement: Euclidean population whitening is disabled for periodic coordinates. Reflections wrap periodic
+  coordinates and exact Hessian slice moves use the usual randomized periodic charts.
 
 ## Capacity And Return State
 
@@ -277,7 +276,7 @@ properties that must hold independently of implementation live in
 ## Allocation And Seed Scheduling
 
 - Requirement: Supported allocation targets are uniform, evidence improving, and posterior
-  improving.
+  improving, individually or in normalized nonnegative weighted combinations.
 - Requirement: Allocation utilities use expectation-based block volumes and cumulative
   reductions rather than Monte Carlo evidence draws inside the depth loop.
 - Requirement: Work planning selects at most the fixed replacement width of parent contours per
@@ -293,30 +292,19 @@ properties that must hold independently of implementation live in
 
 ## Constrained Sampler
 
-- Requirement: The release sampler defaults to isotropic directions and perfect unit-hypercube
+- Requirement: The release sampler supports explicitly isotropic directions and perfect unit-hypercube
   bracketing with greedy interval shrinkage, preserving isotropic directions as an explicit
   correctness reference and fallback.
-- Requirement: New runs use exact isotropic directions. GMM direction fitting is a pure,
-  user-invoked transformation of immutable `State`; no fit or refinement occurs automatically in
-  a replacement batch, depth loop, or Python goal loop.
-- Requirement: An explicit GMM fit uses every stored classic and its expected posterior weight to
-  fit component locations and covariance geometry in homogeneous U-space. Stored likelihood
-  values fit each component's value at its mean; the fit does not call the user's likelihood.
-- Requirement: The conservative first-fit default is one full-covariance component. Additional
-  components are an explicit scientific choice; a warm refit preserves the existing component
-  count unless the user requests another one.
-- Requirement: A fitted component is eligible only when its fitted likelihood at the component
-  mean is strictly above the parent contour. Component selection is proportional to the volume of
-  its Gaussian ellipsoid lying above that contour, rather than its untrimmed covariance volume,
-  sample-hull volume, or empirical member maximum.
-- Requirement: `State.iso_directions()` forces exact isotropic directions without deleting a fit;
-  `State.gmm_directions()` re-enables a retained successful fit; and
-  `State.fit_gmm_directions()` fits or warm-refines and enables the GMM law. The enabled fit has an
-  independently configurable isotropic transition probability of one percent by default.
-- Requirement: Fitted geometry and the enabled direction mode are frozen for every complete
-  constrained chain and survive checkpoint/resume and sample-buffer growth.
-- Requirement: Gradient-guided directions, Galilean trajectories, and step-out bracketing are
-  not accepted by the release core until separately implemented and validated.
+- Requirement: The default multidimensional nonperiodic slice sampler caches a regularized
+  covariance of classic points alive at the dispatch contour (birth at or below it, death
+  strictly above it). The fit is frozen within chains, refreshed at a configurable change
+  in expected log prior volume and persisted on state.
+- Requirement: Differential proposals draw two distinct donors alive at the lane contour from
+  a frozen pool excluding the selected seed. The regularized Gaussian component retains full support.
+- Requirement: Optional exact Hessian directions use the actual cube log-likelihood Hessian,
+  the pre-dispatch observed peak and an endpoint angular-density Metropolis correction.
+- Requirement: The supported reflection sampler alternates ordinary slices with fixed-duration
+  reversible midpoint paths, checking strict support at the endpoint and retaining rejected states.
 - Requirement: Constrained chains are sampled at fixed replacement width and keep stable logical
   IDs even though their likelihood-evaluation counts differ. Each physical likelihood call is a
   fixed-width batch of the chains' ready proposals; finished lanes use `U=0.5` filler whose result
@@ -372,6 +360,10 @@ properties that must hold independently of implementation live in
   `cicd/tests/test_ns_standard_problems.py`; v3 may not pass by loosening those tolerances.
 - Requirement: Standard-problem tests exercise phantom collection both disabled and enabled and
   assess Monte Carlo evidence estimates against known expectations.
+- Requirement: The standard 18-dimensional stiff curved ridge from #312 uses the supported
+  midpoint reflection sampler and 150 roots. Compare the known log evidence with the classic
+  estimate, classic Monte Carlo estimate, and phantom-conditioned Monte Carlo estimate at two
+  quoted standard deviations. Report empirical coverage over independent trees separately.
 - Requirement: Release evidence uses approximately thirty independent seeds per standard problem
   and reports each problem separately rather than pooling unlike problems into one row.
 - Requirement: Per-problem release evidence reports log-evidence bias, root-mean-square error,

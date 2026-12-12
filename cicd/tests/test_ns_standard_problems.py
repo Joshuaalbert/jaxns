@@ -10,6 +10,8 @@ from jax.scipy.linalg import solve_triangular
 from jax.scipy.special import logsumexp
 from tensorflow_probability.substrates import jax as tfp
 
+from cicd.tests.stiff_ridge import REFERENCE_LOG_Z, build_ridge_model
+from jaxns.constrained_sampler import AbstractSampler, ReflectionSampler
 from jaxns.core import NestedSampler
 from jaxns.diagnostics.reference import bruteforce_evidence
 from jaxns.model import Model
@@ -33,6 +35,9 @@ class StandardProblemCase:
     name: str
     build_case: Callable
     run_seed: int = 42
+    sampler: AbstractSampler | None = None
+    roots: int | None = None
+    classic_sigma: float = 3.0
 
 
 def _log_normal(x, mean, cov):
@@ -85,6 +90,10 @@ def _basic_model_case():
     model = _build_basic_model()
     log_Z_true = bruteforce_evidence(model=model, grid_res=200)
     return model, log_Z_true
+
+
+def _stiff_ridge_case():
+    return build_ridge_model(), REFERENCE_LOG_Z
 
 
 def _basic_prior_model():
@@ -496,6 +505,11 @@ STANDARD_PROBLEM_CASES = [
     StandardProblemCase('weak_curved_mvn8', _weak_curved_mvn8_model_case),
     StandardProblemCase('weak_curved_spike_slab8', _weak_curved_spike_slab8_model_case),
     StandardProblemCase('weak_curved_spike_slab10', _weak_curved_spike_slab10_model_case),
+    # Match the reported root budget and use the supported reflection defaults.
+    StandardProblemCase(
+        'stiff_curved_ridge18', _stiff_ridge_case, sampler=ReflectionSampler(),
+        roots=150, classic_sigma=2.0,
+    ),
 ]
 
 STANDARD_PROBLEM_CASES_BY_NAME = {
@@ -506,6 +520,7 @@ STANDARD_PROBLEM_MODEL_BUILDERS_BY_NAME = {
     'basic': _build_basic_model,
     'spike_slab': _build_spike_slab_model,
     'weak_curved_spike_slab8': _build_weak_curved_spike_slab8_model,
+    'stiff_curved_ridge18': build_ridge_model,
 }
 
 
@@ -537,6 +552,8 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
     ns = NestedSampler(
         model=model,
         collect_phantom_samples=collect_phantom_samples,
+        sampler=case.sampler,
+        root_allocation_degree=case.roots,
     )
     state = ns.run(jax.random.PRNGKey(case.run_seed))
     results = state.to_result().trim()
@@ -590,12 +607,12 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
     log_Z_ensemble_mean = np.mean(log_Z_samples)
     log_Z_ensemble_std = np.std(log_Z_samples)
 
-    # These are the unchanged v2 release tolerances. The new core must not
-    # weaken them.
+    # Historical cases retain their v2 tolerances. The stiff ridge also
+    # requires the deterministic classic estimate to meet two sigma.
     np.testing.assert_allclose(
         results.log_Z_mean,
         log_Z_true,
-        atol=3.0 * results.log_Z_uncert,
+        atol=case.classic_sigma * results.log_Z_uncert,
         rtol=0,
     )
     np.testing.assert_allclose(

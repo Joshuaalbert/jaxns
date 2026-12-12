@@ -147,16 +147,19 @@ chain to move across an artificial seam without changing the prior measure.
 The declaration applies to the complete realised prior; cyclic categorical
 variables are not supported.
 
-Periodic coordinates currently require isotropic slice directions. Runs begin
-with exact isotropic directions, and `state.iso_directions()` explicitly keeps
-or returns a state to that mode. Calling `state.fit_gmm_directions(...)` for a
-periodic model fails because the Euclidean GMM can split a seam-crossing mode;
-toroidal GMM geometry is tracked in
-[issue #276](https://github.com/Joshuaalbert/jaxns/issues/276). The
-[Jones-scalar example](docs/examples/Jones_scalar_modelling.ipynb) demonstrates
-a periodic calibration phase together with DTEC, clock, and unknown noise.
+Periodic slice moves draw a fresh chart around the seam. The ordinary sampler
+uses isotropic directions for periodic models. On nonperiodic multidimensional
+models it whitens directions using the covariance above the contour. Set
+`whiten=False` for explicitly isotropic sampling. Exact-Hessian slice
+directions and midpoint reflections support differentiable models.
 
 ## Run nested sampling locally
+
+The runner accepts `sampler=UniDimSliceSampler(num_slices=90)` or
+`sampler=ReflectionSampler()`. Exact-Hessian directions are opt-in through
+`UniDimSliceSampler(num_slices=90, use_exact_hessian=True)`. The sampler
+settings and derivative costs are described in the
+[constrained sampler guide](docs/user-guide/constrained_samplers.rst).
 
 ```python
 from jaxns.core import NestedSampler

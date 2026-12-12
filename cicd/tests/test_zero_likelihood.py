@@ -70,7 +70,6 @@ def test_root_draws_and_zero_contour_chains_have_different_support(
             ),
             log_L0=jnp.zeros((width,)),
         ),
-        sampler_data=None,
         from_root=jnp.arange(width) < width // 2,
     )
     execute = jax.jit(lambda r: sample_request(
