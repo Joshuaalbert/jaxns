@@ -540,12 +540,17 @@ def make_standard_problem_node(case_name: str) -> StandardProblemNode:
     return StandardProblemNode(case_name=case_name)
 
 
-@pytest.mark.requirement("REQ-125", "REQ-126", "REQ-127", "REQ-230")
+@pytest.mark.requirement("REQ-125", "REQ-126", "REQ-230")
 @pytest.mark.parametrize("collect_phantom_samples", [False, True])
 @pytest.mark.parametrize(
     "case",
-    STANDARD_PROBLEM_CASES,
-    ids=lambda case: case.name,
+    [
+        pytest.param(
+            case, id=case.name,
+            marks=pytest.mark.requirement("REQ-127") if case.name == "stiff_curved_ridge18" else (),
+        )
+        for case in STANDARD_PROBLEM_CASES
+    ],
 )
 def test_nested_sampling_run_results(case, collect_phantom_samples):
     """Release gate for v2 tolerances and expectation/MC agreement."""
