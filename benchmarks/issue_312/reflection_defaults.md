@@ -51,6 +51,20 @@ The 18-cycle default was chosen before running this seed. With phantoms off the 
 
 As a separate check, enabling phantom retention gave the same classic tree. The test conditioned on the 17 intermediate endpoints per replacement. Its estimate of −0.52020 ± 0.23379 missed the reference by 2.23 quoted SD. The 30-tree comparison above measures phantom-off coverage only.
 
+## Does conditioning reduce log-evidence RMSE at 18 cycles?
+
+Across 60 trees, conditioning reduced the observed RMSE by 8%, from 0.658 to 0.605 nats. The two cohorts moved in opposite directions. The paired 95% bootstrap interval for the combined difference spans zero. [Per-tree estimates and quoted uncertainties](reflection_phantom_18cycles.csv).
+
+| Seeds | Classic MC RMSE (nats) | Conditioned MC RMSE (nats) | Conditioned minus classic RMSE, 95% interval (nats) | Classic within two SD | Conditioned within two SD |
+|---|---:|---:|---:|---:|---:|
+| 100–129, used to select the default | 0.512 | 0.562 | +0.049 [−0.095, +0.206] | 29/30 | 17/30 |
+| 130–159, fresh | 0.777 | 0.646 | −0.131 [−0.268, +0.006] | 23/30 | 10/30 |
+| All 60 | 0.658 | 0.605 | −0.053 [−0.155, +0.054] | 52/60 | 27/60 |
+
+Each tree retained all 17 intermediate reflection endpoints per chain. We computed the MC mean of log evidence twice from that tree, using the same evidence key and 1,000 draws each time. Only the conditioning changed. On seeds 100–129, both classic evidence estimates, their quoted SDs, the peak gap, four marginal widths and the model-call count exactly matched the archived phantom-off runs. The intervals use 100,000 paired bootstrap resamples of whole trees (RNG seed 3121817), preserving 30 trees per cohort in the combined comparison.
+
+The average quoted SD fell from 0.456 to 0.239 nats, substantially more than the observed RMSE. Across-tree SD fell from 0.663 to 0.607 nats and mean error moved from +0.028 to −0.065 nats. The conditioned two-SD interval covered the truth on 45% of trees.
+
 ## Reproduction
 
 From the PR worktree run the following command. Set `--start 0 --count 8` and use the cycles, steps and step size from a screening row to reproduce that row. The original nine-cycle study with phantoms is still available through the driver's no-argument invocation.
@@ -61,3 +75,5 @@ PYTHONPATH=src:. JAX_PLATFORMS=cpu conda run -n jaxns_py python \
   --no-phantoms --num-cycles 18 --num-bounces 10 --step-size 0.003 \
   --start 100 --count 30 --output /tmp/reflection-18.csv
 ```
+
+For the paired conditioning comparison, omit `--no-phantoms` and use `--start 100 --count 60`. The output contains both estimates from each tree.
