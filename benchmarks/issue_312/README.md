@@ -14,7 +14,7 @@ The [supported sampler guide](../../docs/user-guide/constrained_samplers.rst) de
 
 ## Production kernels on one fixed contour
 
-[check_ridge_contour.py](check_ridge_contour.py) starts 512 chains at independent, exact draws ten log-likelihood units below the peak. The comparison uses a separate eligible donor population. Hessian scaling sees only the largest seed likelihood. All five configurations returned strict replacements.
+[check_ridge_contour.py](check_ridge_contour.py) starts 512 chains at independent, exact draws ten log-likelihood units below the peak. The comparison uses a separate eligible donor population. Hessian scaling sees only the largest seed likelihood. The reflection row uses nine cycles of ten midpoint steps. All five configurations returned strict replacements.
 
 | Kernel | Mean logical model calls per child | RMS change in ridge coordinate | RMS change in inert coordinate |
 |---|---:|---:|---:|
@@ -30,7 +30,11 @@ The 25% mixture moved farther in the inert coordinate and less far along the cur
 
 The standard case `stiff_curved_ridge18` uses the reported 18D model, stiff width `1e-5`, 150 roots, uniform allocation, the default depth condition and `ReflectionSampler()`. Its reference log evidence is approximately −2.13 × 10⁻²² after accounting for the fourteen Gaussian tails outside the cube. The suite runs with phantom collection on and off. The classic and Monte Carlo estimates must each enclose the reference within two quoted standard deviations. [Standard test](../../cicd/tests/test_ns_standard_problems.py) and [normalized likelihood](../../cicd/tests/stiff_ridge.py).
 
-On the standard seed 42 the classic estimate was −1.078 ± 0.466, the classic Monte Carlo estimate was −1.081 ± 0.454, and the phantom-conditioned estimate was −1.074 ± 0.260. The two-sigma assertions fail in both collection modes.
+The supported default now uses 18 cycles of ten midpoint steps. The phantom-off case passes on seed 42. On 30 fresh seeds, joint two-sigma coverage rose from 20/30 to 29/30, with mean work increasing from 1.45M to 2.91M logical calls. The phantom-conditioned estimate on seed 42 still misses at 2.23 quoted SD. [Default selection and coverage](reflection_defaults.md) and [per-seed measurements](reflection_defaults.csv).
+
+### Original nine-cycle setting
+
+On the standard seed 42 the classic estimate was −1.078 ± 0.466, the classic Monte Carlo estimate was −1.081 ± 0.454, and the phantom-conditioned estimate was −1.074 ± 0.260. Both collection modes missed the two-sigma target with nine cycles.
 
 Thirty separate nested trees (seeds 0–29) gave the following coverage. Each tree retained eight cycle endpoints per chain and used 1,000 common-key evidence draws for each Monte Carlo estimate. The coverage denominator is the number of independent trees. The interval column is a 95% Wilson interval for the observed coverage fraction. [Per-seed results](reflection_coverage.csv).
 

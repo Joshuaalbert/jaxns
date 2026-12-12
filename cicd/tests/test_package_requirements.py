@@ -15,7 +15,7 @@ import pytest
 from cicd.tests.distributed_support import make_toy_model
 from cicd.tests.test_constrained_sampler import _request
 from cicd.tests.test_distributed_runtime import _write_config
-from jaxns.constrained_sampler import UniDimSliceSampler
+from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
 from jaxns.core import NestedSampler
 from jaxns.model import Model
 from jaxns.results import NestedSamplerResults
@@ -141,6 +141,23 @@ def test_standard_ridge_coverage_records_independent_trees():
     for mode in ("classic", "classic_mc", "phantom"):
         assert all(float(row[f"{mode}_sd"]) > 0 for row in rows)
     assert all(0 <= float(row["peak_gap"]) and int(row["calls"]) > 0 for row in rows)
+
+    # Compare complete matched cohorts. The release seed is a separate check
+    # and cannot also contribute to the empirical coverage of the defaults.
+    with path.with_name("reflection_defaults.csv").open() as stream:
+        study = list(csv.DictReader(stream))
+    for cycles in (9, 18, 24, 36, 72):
+        seeds = [
+            int(r["seed"]) for r in study
+            if r["phase"] == "validation" and int(r["num_cycles"]) == cycles
+        ]
+        assert sorted(seeds) == list(range(100, 130))
+    (standard,) = [r for r in study if r["phase"] == "standard"]
+    sampler = ReflectionSampler()
+    assert int(standard["seed"]) == 42
+    assert int(standard["num_cycles"]) == sampler.num_cycles
+    assert int(standard["num_bounces"]) == sampler.num_bounces
+    assert float(standard["step_size"]) == sampler.step_size
 
 
 @pytest.mark.requirement("REQ-138", "REQ-139", "REQ-140", "REQ-141", "REQ-142", "REQ-143",

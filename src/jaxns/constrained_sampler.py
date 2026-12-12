@@ -434,7 +434,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
             runner controls retention when used through NestedSampler.
     """
 
-    num_cycles: int = 9
+    num_cycles: int = 18
     slices_per_cycle: int = 1
     num_bounces: int = 10
     step_size: float = 0.003

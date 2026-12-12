@@ -68,7 +68,7 @@ def main() -> None:
             UniDimSliceSampler(90, use_exact_hessian=True),
             DirectionContext(peak=jnp.max(values)),
         ),
-        ("reflection", ReflectionSampler(), None),
+        ("reflection", ReflectionSampler(num_cycles=9, num_bounces=10, step_size=0.003), None),
     ]
     for name, kernel, geometry in arms:
         started = time.monotonic()

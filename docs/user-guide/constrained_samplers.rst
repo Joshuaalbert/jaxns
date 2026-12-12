@@ -84,9 +84,9 @@ Midpoint reflections
 .. code-block:: python
 
    kernel = ReflectionSampler(
-       num_cycles=9, slices_per_cycle=1, num_bounces=10, step_size=0.003,
+       num_cycles=18, slices_per_cycle=1, num_bounces=10, step_size=0.003,
    )
-   runner = NestedSampler(model=model, sampler=kernel, collect_phantom_samples=True)
+   runner = NestedSampler(model=model, sampler=kernel, collect_phantom_samples=False)
 
 Each cycle takes an ordinary chord, draws a fresh Gaussian velocity and runs
 a fixed number of half-drift, midpoint-gradient reflection, half-drift steps.
@@ -96,16 +96,21 @@ coordinates wrap. The strict true likelihood at the endpoint determines
 acceptance. Rejections retain the post-slice point. With phantom collection
 enabled, the runner keeps each cycle endpoint preceding the final classic.
 
-The defaults are the economical fixed setting tested on the 18-dimensional
-ridge. The test improved evidence recovery while some ridge marginals remained
-underdispersed. Each default replacement uses 90 gradient evaluations and nine
-trajectory endpoint likelihood evaluations in addition to the nine slice moves.
-`Reflection experiments and per-seed results <https://github.com/Joshuaalbert/jaxns/blob/c951616fe890a5c437a7d33c680d2761f3ed36dc/benchmarks/issue_312/REFLECTION_REPORT.md>`_.
+The default 18 cycles use 180 gradient evaluations and 18 endpoint evaluations
+per replacement, plus the likelihood calls for 18 ordinary chords. With
+phantom collection enabled, each replacement chain stores 17 intermediate
+endpoints. Set ``num_cycles=9`` to reproduce the original reflection budget.
 
-With the supported sampler and 150 roots on the standard stiff ridge, classic
-two-sigma intervals covered the known log evidence in 21 of 30 independent runs.
-Conditioning on the eight intermediate cycle endpoints gave coverage in 13 of 30.
-Both inert marginal widths were smaller than their known uniform width.
+On the standard 18D stiff ridge with 150 roots, uniform allocation and phantoms
+off, both classic two-sigma evidence intervals covered the truth on 29 of 30
+fresh seeds at 18 cycles and on 20 of the same 30 seeds at nine cycles.
+Classic evidence RMSE fell from 0.888 to 0.512 nats, and mean logical work rose
+from 1.45 to 2.91 million model calls. The median ridge-coordinate width was
+0.200 and the two inert widths were 0.240 and 0.224, compared with 0.289 for all
+three in the exact posterior. At 36 cycles classic RMSE was 0.406 nats at
+5.68 million calls. On the standard seed 42 the classic estimates passed,
+while the phantom-conditioned estimate missed the truth by 2.23 quoted SD.
+`Reflection coverage study <https://github.com/Joshuaalbert/jaxns/pull/314>`_.
 
 Migration from fitted GMM directions
 ------------------------------------
