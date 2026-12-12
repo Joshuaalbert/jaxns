@@ -609,15 +609,16 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
 
     # Historical cases retain their v2 tolerances. The stiff ridge also
     # requires the deterministic classic estimate to meet two sigma.
-    np.testing.assert_allclose(
-        results.log_Z_mean,
-        log_Z_true,
-        atol=case.classic_sigma * results.log_Z_uncert,
-        rtol=0,
+    estimates = (
+        ("classic", results.log_Z_mean, results.log_Z_uncert, case.classic_sigma),
+        ("phantom MC" if collect_phantom_samples else "classic MC",
+         log_Z_ensemble_mean, log_Z_ensemble_std, 2.0),
     )
-    np.testing.assert_allclose(
-        log_Z_ensemble_mean,
-        log_Z_true,
-        atol=2.0 * log_Z_ensemble_std,
-        rtol=0,
-    )
+    # Report both estimators even when the first one misses. Each checks
+    # its own quoted uncertainty against the same independently known truth.
+    misses = [
+        f"{name} {float(mean):.6g} +/- {float(sigma):.6g} ({limit:g}-sigma gate)"
+        for name, mean, sigma, limit in estimates
+        if not bool(np.less_equal(abs(mean - log_Z_true), limit * sigma))
+    ]
+    assert not misses, f"Reference log Z {float(log_Z_true):.6g}, " + ", ".join(misses)

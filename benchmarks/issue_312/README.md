@@ -25,3 +25,21 @@ The [supported sampler guide](../../docs/user-guide/constrained_samplers.rst) de
 | Midpoint reflections | 256 | 0.0305 | 0.0529 |
 
 The 25% mixture moved farther in the inert coordinate and less far along the curve than whitening alone. The comparison measures displacement on one contour. Evidence accuracy and between-contour decorrelation require independent nested runs. A differentiated model call includes more computational work than an ordinary likelihood call.
+
+## Standard reflection test and two-sigma coverage
+
+The standard case `stiff_curved_ridge18` uses the reported 18D model, stiff width `1e-5`, 150 roots, uniform allocation, the default depth condition and `ReflectionSampler()`. Its reference log evidence is approximately −2.13 × 10⁻²² after accounting for the fourteen Gaussian tails outside the cube. The suite runs with phantom collection on and off. The classic and Monte Carlo estimates must each enclose the reference within two quoted standard deviations. [Standard test](../../cicd/tests/test_ns_standard_problems.py) and [normalized likelihood](../../cicd/tests/stiff_ridge.py).
+
+On the standard seed 42 the classic estimate was −1.078 ± 0.466, the classic Monte Carlo estimate was −1.081 ± 0.454, and the phantom-conditioned estimate was −1.074 ± 0.260. The two-sigma assertions fail in both collection modes.
+
+Thirty separate nested trees (seeds 0–29) gave the following coverage. Each tree retained eight cycle endpoints per chain and used 1,000 common-key evidence draws for each Monte Carlo estimate. The coverage denominator is the number of independent trees. The interval column is a 95% Wilson interval for the observed coverage fraction. [Per-seed results](reflection_coverage.csv).
+
+| Estimate | Mean log evidence error (nats) | RMSE (nats) | Mean quoted SD (nats) | Within two sigma | Coverage interval |
+|---|---:|---:|---:|---:|---:|
+| Classic expectation | −0.303 | 0.868 | 0.462 | 21/30 (70%) | 52–83% |
+| Classic Monte Carlo | −0.309 | 0.871 | 0.457 | 21/30 (70%) | 52–83% |
+| Phantom-conditioned Monte Carlo | −0.565 | 1.141 | 0.270 | 13/30 (43%) | 27–61% |
+
+Median peak gap was 1.13 nats. Median posterior widths for the ridge coordinate and the two inert coordinates were 0.142, 0.194 and 0.201, against the uniform value 0.289. The Gaussian control width was 0.0490 against 0.0500. A run used 1.45 million logical model calls on average, counting each differentiated evaluation once.
+
+From the repository root, reproduce the coverage run with `PYTHONPATH=src:. JAX_PLATFORMS=cpu python -m benchmarks.issue_312.check_reflection_coverage`. The table uses the supported model's default cube precision and CPU execution. [Coverage driver](check_reflection_coverage.py).

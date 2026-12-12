@@ -37,6 +37,10 @@ each chain and survives checkpoints. One-dimensional and periodic models use
 the isotropic direction law by default. Set ``whiten=False`` for an explicitly
 isotropic reference in any dimension.
 
+The directions depend on the sampled population. Freezing the factor gives a
+fixed direction law during a chain. Successive replacements can still share
+ancestry, so assess evidence coverage across independent runs.
+
 Set ``differential_probability=0.25``, for example, to draw a quarter of the
 directions from differences of two distinct points. Each refresh takes a
 uniform subset of up to 32 classic points. Each chain excludes its seed and
@@ -97,6 +101,11 @@ ridge. The test improved evidence recovery while some ridge marginals remained
 underdispersed. Each default replacement uses 90 gradient evaluations and nine
 trajectory endpoint likelihood evaluations in addition to the nine slice moves.
 `Reflection experiments and per-seed results <https://github.com/Joshuaalbert/jaxns/blob/c951616fe890a5c437a7d33c680d2761f3ed36dc/benchmarks/issue_312/REFLECTION_REPORT.md>`_.
+
+With the supported sampler and 150 roots on the standard stiff ridge, classic
+two-sigma intervals covered the known log evidence in 21 of 30 independent runs.
+Conditioning on the eight intermediate cycle endpoints gave coverage in 13 of 30.
+Both inert marginal widths were smaller than their known uniform width.
 
 Migration from fitted GMM directions
 ------------------------------------
