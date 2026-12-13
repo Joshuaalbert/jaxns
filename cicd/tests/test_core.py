@@ -2232,17 +2232,20 @@ def test_compiled_depth_classifies_normal_growth_and_terminal_returns():
 @pytest.mark.requirement(
     "REQ-062", "REQ-078", "REQ-080", "REQ-081", "REQ-214", "REQ-217", "REQ-218",
 )
-def test_unlimited_growth_matches_preallocated_scientific_continuation():
+@pytest.mark.parametrize(("width", "initial_capacity"), [(1, 2), (2, 3)])
+def test_unlimited_growth_matches_preallocated_scientific_continuation(width, initial_capacity):
     common = {
         "model": make_toy_model(),
         "root_allocation_degree": 2,
-        "replacement_width": 1,
-        "delta_K": 1,
+        "replacement_width": width,
+        "delta_K": width,
         "unlimited_samples": True,
         "sampler": DeterministicSampler(),
         "depth_condition": DepthCondition(),
     }
-    tiny = NestedSampler(initial_capacity=2, **common)
+    # Width two leaves one slot after the roots. Drawing a partial physical
+    # batch here would give the second lane a different sampling key.
+    tiny = NestedSampler(initial_capacity=initial_capacity, **common)
     preallocated = NestedSampler(initial_capacity=32, **common)
 
     observed_goal_boundaries = []
@@ -2264,7 +2267,7 @@ def test_unlimited_growth_matches_preallocated_scientific_continuation():
     # The tiny run crosses a physical growth boundary. The valid scientific
     # prefix and continuation state must remain independent of that
     # implementation-only pause.
-    assert grown.samples.log_likelihoods.shape[0] > 2
+    assert grown.samples.log_likelihoods.shape[0] > initial_capacity
     assert reference.samples.log_likelihoods.shape[0] == 32
     # Resizing is an implementation detail inside one depth epoch. A custom
     # scientific goal must only observe initial or completed depth boundaries.

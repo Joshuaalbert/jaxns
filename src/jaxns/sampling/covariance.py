@@ -26,7 +26,7 @@ class DirectionContext(PureDataclassPytree):
     donor_ids: IntArray | None = None  # [M] append-order identities
     peak: FloatArray | None = None  # [] observed before dispatch
     crossfit_cholesky: FloatArray | None = None  # [2,D,D] indexed by seed group
-    fit_key: jax.Array | None = None  # PRNG key identifying the frozen partition
+    fit_key: jax.Array | None = None  # [2] legacy key or [] typed key for the frozen partition
 
     def cholesky_for_seed(self, seed_id: IntArray) -> FloatArray | None:
         if self.crossfit_cholesky is None:

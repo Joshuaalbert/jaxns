@@ -2743,21 +2743,24 @@ def _run_depth(
     checkpointed runs, without evaluating a goal or changing the schedule.
     """
 
+    schedule = state.scheduler_data
+    if schedule is None:
+        raise ValueError("Compiled depth requires a materialised schedule.")
+    capacity = state.samples.log_likelihoods.shape[0]
+    width = schedule.valid.shape[0]
+    # A physical resize must not split a random batch. Otherwise a lane that
+    # would use the current batch key is deferred to the next key. Only the
+    # scientific hard limit can truncate a batch, including a one-slot tail.
+    growable = max_samples is None or capacity < max_samples
+    last_batch_start = capacity - (width if growable else 1)
+    sample_limit = capacity if max_samples is None else min(capacity, max_samples)
+
     def cond(carry: _DepthCarry):
         # One planning round owns exactly one frozen maximal-thread schedule.
         # Draining it returns to Python so the newly exposed tail can be
         # inspected cheaply. If expected depth is not yet reached, Python
         # constructs another round at the same outer allocation target.
-        has_buffer = (
-            carry.state.num_samples
-            < carry.state.samples.log_likelihoods.shape[0]
-        )
-        sample_limit = jnp.asarray(
-            carry.state.samples.log_likelihoods.shape[0],
-            mp_policy.count_dtype,
-        )
-        if max_samples is not None:
-            sample_limit = jnp.asarray(max_samples, mp_policy.count_dtype)
+        has_buffer = carry.state.num_samples <= last_batch_start
         below_global_limit = carry.state.num_samples < sample_limit
         within_budget = jnp.asarray(True, mp_policy.bool_dtype)
         if max_batches is not None:
@@ -2781,20 +2784,8 @@ def _run_depth(
 
     def body(carry: _DepthCarry):
         plan_key, sample_key, next_key = jax.random.split(carry.key, 3)
-        sample_limit = jnp.asarray(
-            carry.state.samples.log_likelihoods.shape[0],
-            mp_policy.count_dtype,
-        )
-        if max_samples is not None:
-            sample_limit = jnp.asarray(max_samples, mp_policy.count_dtype)
         max_valid_lanes = (
-            jnp.minimum(
-                sample_limit,
-                jnp.asarray(
-                    carry.state.samples.log_likelihoods.shape[0],
-                    mp_policy.count_dtype,
-                ),
-            ).astype(mp_policy.index_dtype)
+            jnp.asarray(sample_limit, mp_policy.index_dtype)
             - carry.state.num_samples.astype(mp_policy.index_dtype)
         )
         schedule, work = _plan_scheduled_work_batch(
@@ -2864,9 +2855,6 @@ def _run_depth(
         needs_growth=jnp.asarray(False, mp_policy.bool_dtype),
         depth_reached=jnp.asarray(False, mp_policy.bool_dtype),
     )
-    schedule = state.scheduler_data
-    if schedule is None:
-        raise ValueError("Compiled depth requires a materialised schedule.")
     # Planning precedes the per-depth key split so every large `_run_depth`
     # call has one stable Pytree signature. Restore the established reservoir
     # key here when this is a newly materialised round; physical resumes retain
@@ -2907,10 +2895,7 @@ def _run_depth(
         ),
     )
     terminal = termination_reason != 0
-    storage_full = (
-        final_carry.state.num_samples
-        >= final_carry.state.samples.log_likelihoods.shape[0]
-    )
+    storage_full = final_carry.state.num_samples > last_batch_start
     needs_growth = jnp.logical_and(
         jnp.logical_not(terminal),
         final_carry.schedule.active & storage_full,
