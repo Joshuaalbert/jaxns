@@ -21,6 +21,7 @@ def main() -> None:
     parser.add_argument("--slices-per-cycle", type=int, default=1)
     parser.add_argument("--num-bounces", type=int, default=10)
     parser.add_argument("--step-size", type=float, default=0.003)
+    parser.add_argument("--coordinate-slices", action="store_true")
     parser.add_argument("--no-phantoms", action="store_true")
     parser.add_argument("--output", type=argparse.FileType("w"), default=sys.stdout)
     args = parser.parse_args()
@@ -30,6 +31,7 @@ def main() -> None:
         sampler=ReflectionSampler(
             num_cycles=args.num_cycles, slices_per_cycle=args.slices_per_cycle,
             num_bounces=args.num_bounces, step_size=args.step_size,
+            coordinate_slices=args.coordinate_slices,
         ),
         collect_phantom_samples=not args.no_phantoms,
     )

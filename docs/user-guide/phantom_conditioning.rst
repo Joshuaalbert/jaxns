@@ -33,6 +33,12 @@ The conditioned estimates varied by 0.607 nats (SD) across runs, exceeding
 both average quoted uncertainties.
 `Ridge comparison and per-run results <https://github.com/Joshuaalbert/jaxns/blob/93273d0/benchmarks/issue_312/reflection_defaults.md#does-conditioning-reduce-log-evidence-rmse-at-18-cycles>`_.
 
+With two coordinate sweeps on the same ridge, a separate 30-tree study gave
+classic and conditioned RMSEs of 0.371 and 0.280 nats. The two-sigma
+intervals covered on 30/30 and 26/30 trees respectively. These runs
+conditioned on 18 of 35 saved endpoints per chain. The sampler settings and
+the number of endpoints affect how informative a run's phantoms are.
+
 For an evidence point estimate, use conditioning when repeat runs on a
 representative problem with known evidence show a reduction in RMSE. On an
 unfamiliar target, report the classic result alongside the conditioned one.

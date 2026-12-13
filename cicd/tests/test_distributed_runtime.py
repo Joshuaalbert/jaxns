@@ -1557,7 +1557,7 @@ def test_node_joins_runs_restarts_and_drains_over_tcp(tmp_path):
         assert stopped.returncode == 0, stopped.stderr
 
 
-@pytest.mark.requirement("REQ-039", "REQ-040", "REQ-103", "REQ-161")
+@pytest.mark.requirement("REQ-039", "REQ-040", "REQ-103", "REQ-105", "REQ-161")
 def test_gradient_and_population_samplers_run_on_real_workers(tmp_path):
     """The registered sampler and frozen request geometry survive transport."""
     from cicd.tests.test_core import TwoDimensionalModel
@@ -1572,6 +1572,7 @@ def test_gradient_and_population_samplers_run_on_real_workers(tmp_path):
             UniDimSliceSampler(4, differential_probability=.4),
             UniDimSliceSampler(3, use_exact_hessian=True),
             ReflectionSampler(num_cycles=3, num_bounces=2),
+            ReflectionSampler(num_cycles=3, num_bounces=2, coordinate_slices=True),
         ):
             runner = DistributedNestedSampler(
                 model=TwoDimensionalModel(),

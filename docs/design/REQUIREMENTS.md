@@ -298,6 +298,8 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   pre-dispatch observed peak and an endpoint angular-density Metropolis correction.
 - **REQ-105** The supported reflection sampler alternates ordinary slices with fixed-duration
   reversible midpoint paths, checking strict support at the endpoint and retaining rejected states.
+  Optional coordinate chords visit each axis once per random sweep, with the order drawn
+  independently of the coordinates. Midpoint velocities retain their dense Gaussian law.
 - **REQ-106** Constrained chains are sampled at fixed replacement width and keep stable logical IDs
   even though their likelihood-evaluation counts differ. Each physical likelihood call is a
   fixed-width batch of the chains' ready proposals; finished lanes use `U=0.5` filler whose result
@@ -353,9 +355,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-126** Standard-problem tests exercise phantom collection both disabled and enabled and
   assess Monte Carlo evidence estimates against known expectations.
 - **REQ-127** The standard 18-dimensional stiff curved ridge from #312 uses the supported midpoint
-  reflection sampler and 150 roots. Compare the known log evidence with the classic estimate,
-  classic Monte Carlo estimate, and phantom-conditioned Monte Carlo estimate at two quoted standard
-  deviations. Report empirical coverage over independent trees separately.
+  reflection sampler with two coordinate sweeps and 150 roots. Compare the known log evidence
+  with the classic estimate, classic Monte Carlo estimate, and phantom-conditioned Monte Carlo
+  estimate at two quoted standard deviations. Report empirical coverage over independent trees
+  separately.
 - **REQ-128** Release evidence uses approximately thirty independent seeds per standard problem and
   reports each problem separately rather than pooling unlike problems into one row.
 - **REQ-129** Per-problem release evidence reports log-evidence bias, root-mean-square error,

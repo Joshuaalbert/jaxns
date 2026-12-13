@@ -426,12 +426,15 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
 
     Args:
         num_cycles: Fresh velocity draws per replacement.
-        slices_per_cycle: Ordinary isotropic chords before each trajectory.
+        slices_per_cycle: Ordinary full-chord slices before each trajectory.
         num_bounces: Gradient-evaluated midpoint steps per trajectory.
         step_size: Time per step for a standard normal cube-space velocity.
             Each trajectory independently jitters this by a factor in [0.8, 1.2].
         num_phantom_samples: Retained cycle endpoints for direct calls. The
             runner controls retention when used through NestedSampler.
+        coordinate_slices: Visit cube axes in a fresh random order for each
+            sweep of ordinary chords. The midpoint trajectory still draws a
+            dense Gaussian velocity. Defaults to isotropic ordinary chords.
     """
 
     num_cycles: int = 18
@@ -439,6 +442,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
     num_bounces: int = 10
     step_size: float = 0.003
     num_phantom_samples: int = 0
+    coordinate_slices: bool = dataclasses.field(default=False, kw_only=True)
     _periodic: tuple[bool, ...] = dataclasses.field(default=(), kw_only=True)
 
     @classmethod
@@ -451,6 +455,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
                 "num_bounces",
                 "step_size",
                 "num_phantom_samples",
+                "coordinate_slices",
                 "_periodic",
             ],
         )
@@ -462,6 +467,8 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
             )
         if not math.isfinite(self.step_size) or self.step_size <= 0:
             raise ValueError("step_size must be positive and finite.")
+        if type(self.coordinate_slices) is not bool:
+            raise TypeError("coordinate_slices must be a bool.")
         if not 0 <= operator.index(self.num_phantom_samples) < self.num_cycles:
             raise ValueError("num_phantom_samples must exclude the final cycle.")
 
@@ -497,15 +504,34 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
             return model.log_likelihood(unravel(x), args=args, params=params)
 
         gradient = jax.grad(likelihood)
+        if self.coordinate_slices:
+            # A dense chord can be short solely because it crosses one stiff
+            # axis. Visit every axis once per sweep so flat directions also
+            # get full chords. Draw the order independently of the seed,
+            # the contour and the midpoint velocities. Each conditional chord
+            # preserves the constrained prior for every fixed order.
+            count = self.num_cycles * self.slices_per_cycle
+            sweeps = (count + point.size - 1) // point.size
+            order_key = random.fold_in(key, 0x61786573)  # Independent "axes" PRNG stream.
+            order_keys = random.split(order_key, sweeps)
+            order = jax.vmap(lambda k: random.permutation(k, point.size))(order_keys)
+            axes = order.reshape(-1)[:count].reshape(self.num_cycles, self.slices_per_cycle)
+        else:
+            axes = None
 
-        def cycle(carry, cycle_key):
+        def cycle(carry, inputs):
+            cycle_key, chord_axes = inputs
             slice_key, velocity_key, time_key = random.split(cycle_key, 3)
 
-            def chord(current, key):
+            def chord(current, inputs):
+                key, axis = inputs
                 x, _, calls = current
                 direction_key, proposal_key = random.split(key)
-                v = random.normal(direction_key, x.shape, dtype=x.dtype)
-                v = v / jnp.linalg.norm(v)
+                if self.coordinate_slices:
+                    v = jax.nn.one_hot(axis, x.size, dtype=x.dtype)
+                else:
+                    v = random.normal(direction_key, x.shape, dtype=x.dtype)
+                    v = v / jnp.linalg.norm(v)
                 y, log_l, cost = _new_proposal(
                     proposal_key,
                     TreeField(x),
@@ -519,7 +545,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
             (x, log_l, calls), _ = jax.lax.scan(
                 chord,
                 carry,
-                random.split(slice_key, self.slices_per_cycle),
+                (random.split(slice_key, self.slices_per_cycle), chord_axes),
             )
             velocity = random.normal(velocity_key, x.shape, dtype=x.dtype)
             step = self.step_size * random.uniform(time_key, dtype=x.dtype, minval=0.8, maxval=1.2)
@@ -536,7 +562,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
         (x, log_l, calls), (points, values) = jax.lax.scan(
             cycle,
             (point, seed_point.log_L0, jnp.asarray(0, mp_policy.count_dtype)),
-            random.split(key, self.num_cycles),
+            (random.split(key, self.num_cycles), axes),
         )
         p = self.num_phantom_samples
         return (

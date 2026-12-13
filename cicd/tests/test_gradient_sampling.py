@@ -68,6 +68,10 @@ def test_hessian_angular_density_matches_dense_precision_and_flat_fallback():
     [
         UniDimSliceSampler(4, num_phantom_samples=3, use_exact_hessian=True),
         ReflectionSampler(num_cycles=4, num_bounces=4, step_size=0.04, num_phantom_samples=3),
+        ReflectionSampler(
+            num_cycles=4, num_bounces=4, step_size=0.04,
+            num_phantom_samples=3, coordinate_slices=True,
+        ),
     ],
 )
 def test_gradient_classics_and_phantoms_preserve_curved_uniform_band(sampler):
@@ -100,6 +104,33 @@ def test_gradient_classics_and_phantoms_preserve_curved_uniform_band(sampler):
         for ranks in (points[:, 1], 0.5 + 0.5 * residual):
             assert np.max(np.abs(np.sort(ranks) - (np.arange(count) + 0.5) / count)) < 0.035
         assert abs(np.corrcoef(points[:, 1], residual)[0, 1]) < 0.07
+
+
+@pytest.mark.requirement("REQ-105", "REQ-109")
+def test_coordinate_chords_update_each_cube_axis_once_per_sweep():
+    class Flat:
+        def log_likelihood(self, point, args=(), params=None):
+            return jnp.zeros((), dtype=point.dtype)
+
+    dimension = 4
+    sampler = ReflectionSampler(
+        num_cycles=4, slices_per_cycle=2, num_bounces=1,
+        step_size=1e-30, num_phantom_samples=3, coordinate_slices=True,
+    )
+    with pytest.raises(TypeError, match="coordinate_slices must be a bool"):
+        dataclasses.replace(sampler, coordinate_slices=1)
+    restored = pickle.loads(pickle.dumps(sampler))
+    start = jnp.full((dimension,), 0.5)
+    final, _, _, phantoms = restored.get_sample(
+        random.PRNGKey(315), jnp.asarray(-jnp.inf), SeedPoint(start, jnp.array(0.0)), model=Flat(),
+    )
+    # Negligible drift isolates which components the chords move. Two chords
+    # visit two distinct axes in each cycle and cover all four in two cycles.
+    endpoints = np.vstack([start, phantoms.U_samples, final])
+    moved = np.abs(np.diff(endpoints, axis=0)) > 1e-10
+    np.testing.assert_array_equal(moved.sum(axis=1), np.full(4, 2))
+    for sweep in moved.reshape(2, 2, dimension):
+        np.testing.assert_array_equal(sweep.sum(axis=0), np.ones(dimension))
 
 
 @pytest.mark.requirement("REQ-104", "REQ-105", "REQ-165")

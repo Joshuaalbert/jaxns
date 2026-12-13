@@ -106,14 +106,24 @@ per replacement, plus the likelihood calls for 18 ordinary chords. With
 phantom collection enabled, each replacement chain stores 17 intermediate
 endpoints. Set ``num_cycles=9`` to reproduce the original reflection budget.
 
-On the standard 18D stiff ridge with 150 roots, uniform allocation and phantoms
+For models with stiff and flat axes, ``coordinate_slices=True`` takes the
+ordinary chords along cube axes in random order. Every sweep visits each
+axis once. The dense midpoint velocities can still follow oblique directions.
+With one chord per cycle, a full sweep takes as many cycles as cube dimensions.
+On the 18D ridge, ``ReflectionSampler(num_cycles=36, coordinate_slices=True)``
+takes two sweeps. On 30 fresh runs at 150 roots and uniform allocation, the
+classic Monte Carlo interval covered the known evidence on 30 runs and the
+conditioned interval on 26. Their RMSEs were 0.371 and 0.280 nats. The
+conditioned result uses the first 18 of 35 saved endpoints per chain.
+
+On the same ridge using the default isotropic chords, 150 roots and phantoms
 off, both classic two-sigma evidence intervals covered the truth on 29 of 30
 fresh seeds at 18 cycles and on 20 of the same 30 seeds at nine cycles.
 Classic evidence RMSE fell from 0.888 to 0.512 nats, and mean logical work rose
 from 1.45 to 2.91 million model calls. The median ridge-coordinate width was
 0.200 and the two inert widths were 0.240 and 0.224, compared with 0.289 for all
 three in the exact posterior. At 36 cycles classic RMSE was 0.406 nats at
-5.68 million calls. On the standard seed 42 the classic estimates passed,
+5.68 million calls. On seed 42 with 18 isotropic cycles the classic estimates passed,
 while the phantom-conditioned estimate missed the truth by 2.23 quoted SD.
 For guidance on retaining these endpoints and reporting evidence uncertainties,
 see :doc:`phantom_conditioning`.

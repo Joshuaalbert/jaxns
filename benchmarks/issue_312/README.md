@@ -28,9 +28,20 @@ The 25% mixture moved farther in the inert coordinate and less far along the cur
 
 ## Standard reflection test and two-sigma coverage
 
-The standard case `stiff_curved_ridge18` uses the reported 18D model, stiff width `1e-5`, 150 roots, uniform allocation, the default depth condition and `ReflectionSampler()`. Its reference log evidence is approximately −2.13 × 10⁻²² after accounting for the fourteen Gaussian tails outside the cube. The suite runs with phantom collection on and off. The classic and Monte Carlo estimates must each enclose the reference within two quoted standard deviations. [Standard test](../../cicd/tests/test_ns_standard_problems.py) and [normalized likelihood](../../cicd/tests/stiff_ridge.py).
+The standard case `stiff_curved_ridge18` uses the reported 18D model, stiff width `1e-5`, 150 roots, uniform allocation, the default depth condition and `ReflectionSampler(num_cycles=36, coordinate_slices=True)`. Two random sweeps give every coordinate two full chords per replacement. Each chord is followed by the usual dense reflection trajectory. Its reference log evidence is approximately −2.13 × 10⁻²² after accounting for the fourteen Gaussian tails outside the cube. The suite runs with phantom collection on and off. The classic and Monte Carlo estimates must each enclose the reference within two quoted standard deviations. [Standard test](../../cicd/tests/test_ns_standard_problems.py) and [normalized likelihood](../../cicd/tests/stiff_ridge.py).
 
-The supported default now uses 18 cycles of ten midpoint steps. The phantom-off case passes on seed 42. On 30 fresh seeds, joint two-sigma coverage rose from 20/30 to 29/30, with mean work increasing from 1.45M to 2.91M logical calls. The phantom-conditioned estimate on seed 42 still misses at 2.23 quoted SD. [Default selection and coverage](reflection_defaults.md) and [per-seed measurements](reflection_defaults.csv).
+The general reflection default uses 18 isotropic chords and ten midpoint steps per cycle. The phantom-off case passes on seed 42. On 30 fresh seeds, joint two-sigma coverage rose from 20/30 to 29/30, with mean work increasing from 1.45M to 2.91M logical calls. With these settings the phantom-conditioned estimate on seed 42 missed at 2.23 quoted SD. [Default selection and coverage](reflection_defaults.md) and [per-seed measurements](reflection_defaults.csv).
+
+### Coordinate sweeps and the 18-cycle default
+
+These are paired CPU runs on 30 independent trees (seeds 300–329, JAX 0.12.1), at the same root budget and stopping condition. Both modes use the standard evidence key and 1,000 draws. The two-sweep run conditions on the first 18 of 35 endpoints. The 18-cycle run uses all 17 available endpoints. [Per-tree results](reflection_coordinate_validation.csv)
+
+| Ordinary chords | Cycles | Mean model calls | Classic MC RMSE (nats) | Conditioned RMSE (nats) | Classic within 2 SD | Conditioned within 2 SD |
+|---|---:|---:|---:|---:|---:|---:|
+| Isotropic | 18 | 2.90M | 0.609 | 0.593 | 26/30 | 15/30 |
+| Coordinate | 36 | 3.47M | 0.371 | 0.280 | 30/30 | 26/30 |
+
+The eight-tree exploratory comparison used seeds 200–207. On those seeds two sweeps improved conditioned RMSE but increased classic RMSE, with classic coverage decreasing from 8/8 to 5/8. The general default remains the lower-cost isotropic configuration. Reproduce the validation comparison with `python -m benchmarks.issue_312.check_reflection_coverage --coordinate-slices --num-cycles 36 --start 300 --count 30` and with `--num-cycles 18 --start 300 --count 30` from the repository root with this checkout installed. [Additional controls](https://github.com/Joshuaalbert/jaxns/issues/315#issuecomment-7663917421)
 
 ### Original nine-cycle setting
 
