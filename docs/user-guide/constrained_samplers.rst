@@ -110,7 +110,8 @@ from 1.45 to 2.91 million model calls. The median ridge-coordinate width was
 three in the exact posterior. At 36 cycles classic RMSE was 0.406 nats at
 5.68 million calls. On the standard seed 42 the classic estimates passed,
 while the phantom-conditioned estimate missed the truth by 2.23 quoted SD.
-`Reflection coverage study <https://github.com/Joshuaalbert/jaxns/pull/314>`_.
+For guidance on retaining these endpoints and reporting evidence uncertainties,
+see :doc:`phantom_conditioning`.
 
 Migration from fitted GMM directions
 ------------------------------------

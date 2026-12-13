@@ -300,8 +300,12 @@ def test_public_evidence_rejects_plateau_when_first_K_too_small() -> None:
 
 @pytest.mark.requirement("REQ-015")
 def test_no_phantom_evidence_uses_supplied_block_incoming_K() -> None:
+    # A plateau is defined by identical stored likelihoods, including its
+    # representative. Computing its label with a second math library can
+    # create a distinct contour one floating-point value away.
+    log_l = jnp.log(jnp.asarray([3.0, 3.0]))
     block_state = BlockState(
-        log_L_blocks=jnp.asarray([np.log(3.0), jnp.inf]),
+        log_L_blocks=jnp.stack((log_l[1], jnp.inf)),
         block_first_idx=jnp.asarray([1, -1], dtype=jnp.int32),
         block_size=jnp.asarray([2, 0], dtype=jnp.int32),
         incoming_K=jnp.asarray([2, 0], dtype=jnp.int32),
@@ -319,7 +323,7 @@ def test_no_phantom_evidence_uses_supplied_block_incoming_K() -> None:
     evidence = sample_evidence(
         key=random.PRNGKey(23),
         log_L_constraints=jnp.full((2,), -jnp.inf),
-        log_L_classic=jnp.log(jnp.asarray([3.0, 3.0])),
+        log_L_classic=log_l,
         K_classic=jnp.asarray([1, 1], dtype=jnp.int32),
         valid_phantom=jnp.zeros((2,), dtype=jnp.bool_),
         log_L_phantom=jnp.zeros((2, 0)),
