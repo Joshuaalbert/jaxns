@@ -21,9 +21,14 @@ Whitened and differential slice directions
 
 The default sampler takes five times the cube dimension in full-chord slice
 transitions per replacement. For a nonperiodic multidimensional model the
-runner fits a mean and empirical covariance to equally weighted stored classic
-points alive at the shallowest parent in the current dispatch. Their likelihood
-must exceed that contour and their birth contour must be at or below it.
+runner fits its directions from equally weighted classic points alive at the
+shallowest parent in the current dispatch. Their likelihood must exceed that
+contour and their birth contour must be at or below it. Each refresh randomly
+partitions row identities into two groups. A chain uses the empirical
+covariance of the group opposite its seed, centred on that group's own mean.
+Including the seed in its own fit can pull even uniform samples towards the
+centre of the cube. A group with fewer than two fitting points supplies an
+isotropic direction law.
 An isotropic variance of ``relative_regularisation * trace(covariance) / D``
 (default relative factor ``1e-8``) keeps the factor full rank. A completely
 collapsed population uses the prior variance ``1/12`` to scale the core.
@@ -37,9 +42,9 @@ each chain and survives checkpoints. One-dimensional and periodic models use
 the isotropic direction law by default. Set ``whiten=False`` for an explicitly
 isotropic reference in any dimension.
 
-The directions depend on the sampled population. Freezing the factor gives a
-fixed direction law during a chain. Successive replacements can still share
-ancestry, so assess evidence coverage across independent runs.
+The group assignment and both factors stay fixed during a chain. Successive
+replacements can still share ancestry, so assess evidence coverage across
+independent runs.
 
 Set ``differential_probability=0.25``, for example, to draw a quarter of the
 directions from differences of two distinct points. Each refresh takes a

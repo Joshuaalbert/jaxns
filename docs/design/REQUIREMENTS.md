@@ -290,8 +290,8 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   explicit correctness reference and fallback.
 - **REQ-102** The default multidimensional nonperiodic slice sampler caches a regularized covariance
   of classic points alive at the dispatch contour (birth at or below it, death strictly above it).
-  The fit is frozen within chains, refreshed at a configurable change in expected log prior volume
-  and persisted on state.
+  Each chain's direction fit excludes its own seed. The fit is frozen within chains, refreshed
+  at a configurable change in expected log prior volume and persisted on state.
 - **REQ-103** Differential proposals draw two distinct donors alive at the lane contour from a
   frozen pool excluding the selected seed. The regularized Gaussian component retains full support.
 - **REQ-104** Optional exact Hessian directions use the actual cube log-likelihood Hessian, the

@@ -38,6 +38,7 @@ class StandardProblemCase:
     sampler: AbstractSampler | None = None
     roots: int | None = None
     classic_sigma: float = 3.0
+    evidence_draws: int = 1000
 
 
 def _log_normal(x, mean, cov):
@@ -498,6 +499,10 @@ STANDARD_PROBLEM_CASES = [
         'jones_scalar',
         _jones_scalar_model_case,
         run_seed=1001,
+        # On the same tree 1,000 draws put the conditioned reference at
+        # 2.0024 SD. Two larger ensembles agree at 1.918 and 1.926 SD.
+        # Resolve the conditional moments before applying the two-SD gate.
+        evidence_draws=4096,
     ),
     StandardProblemCase('basic_mvn', _basic_mvn_model_case),
     StandardProblemCase('spike_slab', _spike_slab_model_case),
@@ -583,7 +588,7 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
     # retained phantoms. Phantom conditioning is a distinct posterior update
     # and is checked separately against the known evidence below.
     classic_shrinkage = results.sample_evidence(
-        num_samples=1000,
+        num_samples=case.evidence_draws,
         phantom_conditioning=False,
         key=jax.random.PRNGKey(20260823),
     )
@@ -602,7 +607,7 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
         # storage policy changes. Full-retention uncertainty can be narrower
         # without calibrated coverage (see benchmarks/issue_307/README.md).
         evidence = results.sample_evidence(
-            num_samples=1000,
+            num_samples=case.evidence_draws,
             phantom_conditioning=True,
             num_phantoms=min(model.U_ndims(), results.log_L_phantom.shape[1]),
             key=jax.random.PRNGKey(20260823),

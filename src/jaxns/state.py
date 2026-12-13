@@ -96,6 +96,10 @@ class State(PureDataclassPytree):
             return self
         if desired is None or self.covariance_data is None:
             return dataclasses.replace(self, covariance_data=desired)
+        if self.covariance_data.context.crossfit_cholesky is None:
+            # The experimental single-factor fit included the chain's own seed.
+            # Refit on the next dispatch while preserving the previous race.
+            return dataclasses.replace(self, covariance_data=desired)
         if (desired.context.donors is None) != (self.covariance_data.context.donors is None):
             return dataclasses.replace(self, covariance_data=desired)
         return self

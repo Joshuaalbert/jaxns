@@ -28,6 +28,7 @@ from jaxns.sampling.gradient import (
     midpoint_trajectory,
 )
 from jaxns.sampling.protocol import ConstrainedSampleRequest
+from jaxns.sampling.slice import _new_proposal
 
 
 @pytest.mark.requirement("REQ-074", "REQ-105")
@@ -170,9 +171,10 @@ def test_whitening_uses_strict_classics_and_freezes_until_efold():
         )
 
     first = refresh(empty_covariance(2, 32), 1.0, -2.0)
-    expected = np.cov(np.asarray(points[2:4]).T)
-    expected += 0.01 * np.trace(expected) / 2 * np.eye(2)
-    np.testing.assert_allclose(first.context.cholesky @ first.context.cholesky.T, expected)
+    # Either seed has at most one independent fitting point. An isotropic
+    # law prevents the line between these two points from defining its step.
+    for seed_id in (-1, 2, 3):
+        np.testing.assert_array_equal(first.context.cholesky_for_seed(seed_id), np.eye(2))
     np.testing.assert_allclose(first.mean, np.mean(points[2:4], axis=0))
     assert int(first.num_points) == 2
     np.testing.assert_array_equal(
@@ -180,6 +182,45 @@ def test_whitening_uses_strict_classics_and_freezes_until_efold():
     )
     assert int(refresh(first, 2.0, -2.99).num_updates) == 1
     assert int(refresh(first, 2.0, -3.0).num_updates) == 2
+
+
+@pytest.mark.requirement("REQ-102", "REQ-108", "REQ-160")
+def test_fitted_directions_exclude_their_own_seed_and_preserve_cube_variance():
+    # The entire cube is the contour, so every seed and the replacement
+    # must each have variance 1/12. Reusing the seed in a small covariance
+    # fit visibly pulls the first proposal towards the population centre.
+    count, dimension = 8, 4
+    state = make_state(
+        log_likelihoods=(1.0,) * count, log_L_constraints=(-np.inf,) * count,
+        out_degree=(0,) * count, root_out_degree=count,
+    )
+    initial = empty_covariance(dimension, 0)
+    sampler = UniDimSliceSampler(1)
+
+    def transition(points, key):
+        fit_key, direction_key, displacement_key = random.split(key, 3)
+        fit = refresh_covariance(
+            initial, fit_key, dataclasses.replace(state.samples, U_samples=points),
+            count, jnp.array(0.0), jnp.array(-1.0), 1.0, 0.01,
+        )
+        direction = sampler.slice_direction(direction_key, TreeField(points[0]), fit.context, 0, 0.0)
+        candidate, _, _ = _new_proposal(
+            displacement_key, TreeField(points[0]), direction, jnp.array(0.0),
+            lambda u: jnp.asarray(1.0),
+        )
+        return fit.context.cholesky_for_seed(0), candidate.tree
+
+    seeds_key, chain_key = random.split(random.PRNGKey(315))
+    populations = random.uniform(seeds_key, (4096, count, dimension))
+    keys = random.split(chain_key, len(populations))
+    batch = jax.jit(jax.vmap(transition))
+    factors, draws = batch(populations, keys)
+    changed_factors, _ = batch(populations.at[:, 0].set(1.0 - populations[:, 0]), keys)
+    np.testing.assert_array_equal(changed_factors, factors)
+    assert np.any(np.asarray(factors)[:, 1, 0] != 0.0)
+    np.testing.assert_allclose(
+        np.mean((np.asarray(draws) - 0.5) ** 2), 1.0 / 12.0, atol=0.0025, rtol=0.0,
+    )
 
 
 @pytest.mark.requirement("REQ-103")
@@ -288,3 +329,14 @@ def test_legacy_state_loads_without_reactivating_fitted_directions():
     restored = type(state).unflatten(aux, [fields])
     np.testing.assert_array_equal(restored.samples.log_likelihoods, state.samples.log_likelihoods)
     assert restored.covariance_data is None
+
+    # An experimental pooled covariance has no independent fitting group.
+    # Resume discards that fit while keeping the tree used for the next one.
+    fit = dataclasses.replace(
+        empty_covariance(2, 0), context=DirectionContext(cholesky=2 * jnp.eye(2)),
+        num_updates=jnp.array(1),
+    )
+    saved = pickle.loads(pickle.dumps(dataclasses.replace(state, covariance_data=fit)))
+    resumed = saved.with_sampler_geometry(UniDimSliceSampler(2), dimension=2)
+    assert int(resumed.covariance_data.num_updates) == 0
+    np.testing.assert_array_equal(resumed.samples.log_likelihoods, state.samples.log_likelihoods)

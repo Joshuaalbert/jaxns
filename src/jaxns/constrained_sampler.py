@@ -169,8 +169,8 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
             collection policy and sets this to all intermediates or zero.
         use_exact_hessian: Opt in to a dense autodiff Hessian and symmetric
             eigensolve at the seed and each proposed endpoint. Default False.
-        whiten: Fit regularized covariance above the dispatch contour. Enabled
-            for nonperiodic multidimensional runs unless using the exact Hessian.
+        whiten: Fit regularized covariance using other live points above the dispatch
+            contour. Enabled for nonperiodic multidimensional runs unless using the exact Hessian.
         refresh_efolds: Change in expected log prior volume between covariance fits.
         relative_regularisation: Isotropic variance added relative to the mean axis variance.
         differential_probability: Chance of selecting a pair difference from the frozen
@@ -263,7 +263,7 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
         return None if covariance is None else covariance.context
 
     def slice_direction(self, key, template, context, seed_id, contour):
-        if context is None or context.cholesky is None:
+        if context is None or (context.cholesky is None and context.crossfit_cholesky is None):
             return _sample_direction(key, template)
         return population_direction(
             key,
