@@ -91,6 +91,9 @@ def _attempt_checkpoint_lock(checkpoint_dir: str, outcomes) -> None:
         outcomes.put("blocked")
 
 
+@pytest.mark.requirement(
+    "REQ-019", "REQ-020", "REQ-084", "REQ-086", "REQ-087", "REQ-093", "REQ-215",
+)
 def test_checkpoint_round_trip_publishes_manifest_after_complete_state(
         tmp_path,
 ):
@@ -110,6 +113,7 @@ def test_checkpoint_round_trip_publishes_manifest_after_complete_state(
     _assert_same_tree(restored, state)
 
 
+@pytest.mark.requirement("REQ-085", "REQ-089")
 def test_checkpoint_cadence_uses_monotonic_seconds_and_retains_two_generations(
         tmp_path,
 ):
@@ -135,6 +139,7 @@ def test_checkpoint_cadence_uses_monotonic_seconds_and_retains_two_generations(
     ]
 
 
+@pytest.mark.requirement("REQ-088", "REQ-089", "REQ-093", "REQ-216")
 def test_checksum_mismatch_fails_closed_before_deserialization(
         tmp_path,
         monkeypatch,
@@ -164,6 +169,7 @@ def test_checksum_mismatch_fails_closed_before_deserialization(
     assert len(tuple(tmp_path.glob("state-*.pkl"))) == 2
 
 
+@pytest.mark.requirement("REQ-087", "REQ-088", "REQ-216")
 def test_interrupted_state_write_preserves_previous_commit(
         tmp_path,
         monkeypatch,
@@ -188,6 +194,7 @@ def test_interrupted_state_write_preserves_previous_commit(
     _assert_same_tree(restored, first)
 
 
+@pytest.mark.requirement("REQ-087", "REQ-088", "REQ-216")
 def test_interrupted_manifest_publication_preserves_previous_commit(
         tmp_path,
         monkeypatch,
@@ -216,6 +223,7 @@ def test_interrupted_manifest_publication_preserves_previous_commit(
     _assert_same_tree(restored, first)
 
 
+@pytest.mark.requirement("REQ-088", "REQ-216")
 def test_missing_manifest_with_state_file_is_incomplete_checkpoint(tmp_path):
     (tmp_path / "state-00000000000000000001.pkl").write_bytes(b"partial")
     with (
@@ -225,6 +233,7 @@ def test_missing_manifest_with_state_file_is_incomplete_checkpoint(tmp_path):
         manager.load()
 
 
+@pytest.mark.requirement("REQ-088", "REQ-216")
 def test_malformed_manifest_fails_before_state_lookup(tmp_path):
     (tmp_path / "CHECKPOINT").write_text("{not-json", encoding="utf-8")
     with (
@@ -234,6 +243,7 @@ def test_malformed_manifest_fails_before_state_lookup(tmp_path):
         manager.load()
 
 
+@pytest.mark.requirement("REQ-088", "REQ-216")
 def test_missing_state_file_and_unsupported_schema_fail_clearly(tmp_path):
     manifest_path = tmp_path / "CHECKPOINT"
     manifest_path.write_text(
@@ -262,6 +272,7 @@ def test_missing_state_file_and_unsupported_schema_fail_clearly(tmp_path):
         manager.load()
 
 
+@pytest.mark.requirement("REQ-090")
 def test_checkpoint_directory_has_one_writer_for_whole_run(tmp_path):
     context = multiprocessing.get_context("spawn")
     outcomes = context.Queue()
@@ -280,12 +291,14 @@ def test_checkpoint_directory_has_one_writer_for_whole_run(tmp_path):
     assert outcome == "blocked"
 
 
+@pytest.mark.requirement("REQ-085")
 @pytest.mark.parametrize("cadence", [-1.0, float("nan"), float("inf")])
 def test_checkpoint_cadence_rejects_invalid_seconds(tmp_path, cadence):
     with pytest.raises(ValueError, match="finite and non-negative"):
         CheckpointManager[CheckpointValue](tmp_path, cadence_seconds=cadence)
 
 
+@pytest.mark.requirement("REQ-020", "REQ-084", "REQ-085", "REQ-214", "REQ-215")
 def test_local_automatic_resume_matches_uninterrupted_random_stream(tmp_path):
     model = make_toy_model()
     sampler = UniDimSliceSampler(num_slices=2)
@@ -322,6 +335,7 @@ def test_local_automatic_resume_matches_uninterrupted_random_stream(tmp_path):
     _assert_same_tree(resumed, uninterrupted)
 
 
+@pytest.mark.requirement("REQ-084", "REQ-085", "REQ-215")
 def test_run_single_iteration_automatically_loads_and_advances_checkpoint(
         tmp_path,
 ):
@@ -347,6 +361,7 @@ def test_run_single_iteration_automatically_loads_and_advances_checkpoint(
     _assert_same_tree(resumed, expected)
 
 
+@pytest.mark.requirement("REQ-020", "REQ-084", "REQ-086", "REQ-091", "REQ-215", "REQ-226")
 def test_complete_distributed_pending_state_round_trips_without_task_loss(
         tmp_path,
 ):
@@ -365,7 +380,6 @@ def test_complete_distributed_pending_state_round_trips_without_task_loss(
             U0=jnp.asarray([0.4]),
             log_L0=jnp.asarray([0.0]),
         ),
-        sampler_data=None,
     )
     task_work = CoreWorkBatch(
         valid=jnp.asarray([True]),

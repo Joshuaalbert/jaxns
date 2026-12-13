@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 
+from jax import numpy as jnp
+
 from jaxns.pytree import PureDataclassPytree
 from jaxns.samples import PhantomSamples, SeedPoint
-from jaxns.sampling.ellipsoid import SamplerData
+from jaxns.sampling.covariance import DirectionContext
 from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey, UType
 
 
@@ -38,8 +40,6 @@ class ConstrainedSampleBatch(PureDataclassPytree):
     log_likelihoods: FloatArray  # [S]
     num_likelihood_evaluations: IntArray  # [S]
     phantom_samples: PhantomSamples  # [S, P, ...]
-    num_directions: IntArray  # [S]
-    num_isotropic: IntArray  # [S]
 
 
 ConstrainedSampleBatch.register_pytree()
@@ -61,7 +61,27 @@ class ConstrainedSampleRequest(PureDataclassPytree):
     from_root: BoolArray  # [S]
     log_L_constraints: FloatArray  # [S]
     seed_points: SeedPoint  # U0 [S, ...], log_L0 [S]
-    sampler_data: SamplerData | None  # [K, D, D] and component data
+    directions: DirectionContext | None = None
+    seed_ids: IntArray | None = None  # [S] identity for excluding the chain's own donor
+
+    @classmethod
+    def unflatten(cls, aux_data, children):
+        fields = children[0]
+        if "sampler_data" in fields:
+            fields = fields.copy()
+            old_fit = fields.pop("sampler_data")
+            if old_fit is not None:
+                raise ValueError(
+                    "This pending request uses retired GMM directions. Drain it with the "
+                    "version that created the checkpoint before resuming here."
+                )
+            children = [fields]
+        return cls.build_unflatten(aux_data, children)
+
+    def seed_id_array(self) -> IntArray:
+        if self.seed_ids is None:
+            return jnp.full(self.valid.shape, -1, jnp.int32)
+        return self.seed_ids
 
 
 ConstrainedSampleRequest.register_pytree()

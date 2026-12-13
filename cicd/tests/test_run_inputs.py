@@ -66,6 +66,7 @@ def _assert_state_inputs(state, args, params):
     np.testing.assert_allclose(result.log_L, expected, rtol=1e-13, atol=1e-13)
 
 
+@pytest.mark.requirement("REQ-122", "REQ-147", "REQ-148", "REQ-154")
 def test_runner_reuse_resolves_dimensions_from_each_runs_inputs():
     model = Model(prior_model=_prior_model)
     runner = NestedSampler(model=model, collect_phantom_samples=True)
@@ -87,6 +88,7 @@ def test_runner_reuse_resolves_dimensions_from_each_runs_inputs():
         runner = pickle.loads(pickle.dumps(runner))
 
 
+@pytest.mark.requirement("REQ-147", "REQ-153")
 @pytest.mark.parametrize(
     "entrypoint", ["run", "run_until_goal", "run_single_iteration"],
 )
@@ -110,6 +112,7 @@ def test_local_run_entrypoints_forward_inputs(entrypoint):
     _assert_state_inputs(state, args, params)
 
 
+@pytest.mark.requirement("REQ-147", "REQ-153")
 @pytest.mark.parametrize("automatic", [False, True])
 def test_local_resume_resolves_only_checkpoint_inputs(tmp_path, automatic):
     model = Model(prior_model=_prior_model)
@@ -148,6 +151,7 @@ def test_local_resume_resolves_only_checkpoint_inputs(tmp_path, automatic):
     _assert_same_tree(resumed, expected)
 
 
+@pytest.mark.requirement("REQ-016", "REQ-147", "REQ-148", "REQ-153")
 @pytest.mark.parametrize("entrypoint", ["initialise", "run", "run_until_goal"])
 def test_distributed_run_and_resume_use_state_owned_inputs(
         monkeypatch, entrypoint,

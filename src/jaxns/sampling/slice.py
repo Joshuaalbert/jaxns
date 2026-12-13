@@ -12,13 +12,12 @@ from jax import numpy as jnp
 from jax import random
 
 from jaxns.mixed_precision import mp_policy
-from jaxns.pytree import TreeField, pytree_ravel
-from jaxns.sampling.ellipsoid import SamplerData, _trimmed_log_volumes
+from jaxns.pytree import TreeField
 from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey, UType
 
 
 @partial(jax.jit, inline=True)
-def _sample_direction(key: PRNGKey, u0: TreeField[UType], radii: TreeField[UType] | None = None, rotation: UType | None = None) -> TreeField[UType]:
+def _sample_direction(key: PRNGKey, u0: TreeField[UType]) -> TreeField[UType]:
     """
     Choose a direction randomly from S^(D-1).
 
@@ -33,10 +32,6 @@ def _sample_direction(key: PRNGKey, u0: TreeField[UType], radii: TreeField[UType
     if ndim == 1:
         return u0.ones_like()
     direction = u0.random_normal_like(key)
-    if radii is not None:
-        direction = radii * direction
-    if rotation is not None:
-        direction = rotation @ direction
     eps = jnp.asarray(1e-6, direction.norm().dtype)
     norm = jnp.maximum(eps, direction.norm())
     return direction / norm
@@ -131,102 +126,50 @@ def _slice_keys(
     return chart_key, run_key, t_key, step_key, after_key
 
 
-def _sample_ellipsoidal_direction(
-        key: PRNGKey,
-        u0: TreeField[UType],
-        log_L_constraint: FloatArray,
-        data: SamplerData,
-) -> TreeField[UType]:
-    """Draw from fixed contour-eligible geometry or its isotropic fallback."""
-    direction, _ = _draw_ellipsoidal_direction(
-        key,
-        u0,
-        log_L_constraint,
-        data,
-    )
-    return direction
-
-
-def _draw_ellipsoidal_direction(
-        key: PRNGKey,
-        u0: TreeField[UType],
-        log_L_constraint: FloatArray,
-        data: SamplerData,
-) -> tuple[TreeField[UType], BoolArray]:
-    """Draw a direction and report whether the isotropic kernel was used."""
-    isotropic_key, choice_key, component_key, normal_key = random.split(key, 4)
-    log_volumes, eligible = _trimmed_log_volumes(data, log_L_constraint)
-    use_isotropic = (
-        jnp.logical_not(jnp.any(eligible))
-        | (
-            random.uniform(choice_key, dtype=mp_policy.measure_dtype)
-            < data.iso_prob
-        )
-    )
-
-    def draw_ellipsoidal(_):
-        # The constraint trims each fitted Gaussian ellipsoid before its
-        # volume enters selection. This selects the mode proxy most likely to
-        # contain a stationary point at the requested contour without using
-        # the chain's current location.
-        logits = jnp.where(eligible, log_volumes, -jnp.inf)
-        component = random.categorical(component_key, logits).astype(
-            mp_policy.index_dtype
-        )
-        # The current values are intentionally ignored. Only their flattened
-        # structure and dtype define the direction space, keeping this law
-        # independent of the chain's current point.
-        flat, unravel = pytree_ravel(u0.tree)
-        normal = random.normal(normal_key, flat.shape, dtype=flat.dtype)
-        rotation = data.rotations[component].astype(flat.dtype)
-        radii = data.radii[component].astype(flat.dtype)
-        transformed = rotation @ (
-            radii * normal
-        )
-        norm = jnp.maximum(
-            jnp.linalg.norm(transformed),
-            jnp.asarray(1e-6, transformed.dtype),
-        )
-        return TreeField(unravel(transformed / norm))
-
-    direction = jax.lax.cond(
-        use_isotropic,
-        lambda unused: _sample_direction(isotropic_key, u0),
-        draw_ellipsoidal,
-        operand=None,
-    )
-    return direction, use_isotropic
-
-
 @partial(jax.jit, inline=True)
-def _slice_bounds(point_U0: TreeField[UType], direction: TreeField[UType]) -> tuple[FloatArray, FloatArray]:
-    """
-    Compute the slice bounds, t, where point_U0 + direction * t intersects uit cube boundary.
+def _slice_bounds(
+        point_U0: TreeField[UType],
+        direction: TreeField[UType],
+) -> tuple[FloatArray, FloatArray]:
+    """Intersect the line ``point_U0 + direction * t`` with the unit cube.
 
     Args:
-        point_U0: starting point of slice
-        direction: direction of slice
+        point_U0: Anchor in the closed unit cube, including its faces.
+        direction: Nonzero line direction, with the same structure as the anchor.
 
     Returns:
-        left_bound: left most point (<= 0).
-        right_bound: right most point (>= 0).
+        The lower and upper displacement bounds, containing zero. Coordinates
+        parallel to a cube face impose no restriction on the line interval.
     """
     leaf_dtype = jax.tree.leaves(point_U0)[0].dtype
     zero = jnp.zeros((), leaf_dtype)
     one = jnp.ones((), leaf_dtype)
     inf = jnp.full((), jnp.inf, leaf_dtype)
-    t1 = (one - point_U0) / direction
-    t1_right = jax.tree.reduce(lambda x, y: jnp.minimum(jnp.min(jnp.where(x >= zero, x, inf)), jnp.min(jnp.where(y >= zero, y, inf))), t1,
-                               initializer=jnp.inf)
-    t1_left = jax.tree.reduce(lambda x, y: jnp.maximum(jnp.max(jnp.where(x <= zero, x, -inf)), jnp.max(jnp.where(y <= zero, y, -inf))), t1,
-                              initializer=-jnp.inf)
-    t0 = -point_U0 / direction
-    t0_right = jax.tree.reduce(lambda x, y: jnp.minimum(jnp.min(jnp.where(x >= zero, x, inf)), jnp.min(jnp.where(y >= zero, y, inf))), t0,
-                               initializer=jnp.inf)
-    t0_left = jax.tree.reduce(lambda x, y: jnp.maximum(jnp.max(jnp.where(x <= zero, x, -inf)), jnp.max(jnp.where(y <= zero, y, -inf))), t0,
-                              initializer=-jnp.inf)
-    right_bound = jnp.minimum(t0_right, t1_right)
-    left_bound = jnp.maximum(t0_left, t1_left)
+    # A stationary coordinate admits every t. Avoid 0/0 on a parallel face
+    # before replacing that coordinate's interval with [-inf, inf].
+    denominator = jax.tree.map(
+        lambda value: jnp.where(value == zero, one, value), direction,
+    )
+    t0 = -point_U0 / denominator
+    t1 = (one - point_U0) / denominator
+    # Order each coordinate's two face intersections before intersecting the
+    # intervals. Classifying t=0 as both signs would trap exact-face anchors.
+    lower = jax.tree.map(
+        lambda a, b, d: jnp.where(d == zero, -inf, jnp.minimum(a, b)),
+        t0, t1, direction,
+    )
+    upper = jax.tree.map(
+        lambda a, b, d: jnp.where(d == zero, inf, jnp.maximum(a, b)),
+        t0, t1, direction,
+    )
+    left_bound = jax.tree.reduce(
+        lambda bound, values: jnp.maximum(bound, jnp.max(values)),
+        lower, initializer=-inf,
+    )
+    right_bound = jax.tree.reduce(
+        lambda bound, values: jnp.minimum(bound, jnp.min(values)),
+        upper, initializer=inf,
+    )
     return left_bound, right_bound
 
 
@@ -271,13 +214,10 @@ def _new_proposal(
         log_L_constraint: FloatArray,
         log_likelihood_fn: Callable[[UType], FloatArray],
         periodic: tuple[bool, ...] = (),
-        sampler_data: SamplerData | None = None,
 ) -> tuple[
     TreeField[UType],
     FloatArray,
     IntArray,
-    TreeField[UType],
-    BoolArray,
 ]:
     """
     Sample from a slice about a seed point.
@@ -338,7 +278,7 @@ def _new_proposal(
     # Chose the direction to go
     num_likelihood_evaluations = jnp.full((), 0, mp_policy.count_dtype)
 
-    chart_key, run_key, t_key, _, after_key = _slice_keys(
+    chart_key, run_key, t_key, _, _ = _slice_keys(
         key,
         periodic,
     )
@@ -389,27 +329,11 @@ def _new_proposal(
         init_val=init_carry
     )
 
-    # Update direction
-    direction = carry.direction
-    num_likelihood_evaluations = carry.num_likelihood_evaluations
-    # Randomly choose a new direction
-    if sampler_data is None:
-        direction = _sample_direction(after_key, direction)
-        direction_isotropic = jnp.asarray(True, mp_policy.bool_dtype)
-    else:
-        direction, direction_isotropic = _draw_ellipsoidal_direction(
-            after_key,
-            direction,
-            log_L_constraint,
-            sampler_data,
-        )
     point_U = carry.point_U
     if periodic:
         point_U = _close_chart(point_U, chart_offset, periodic)
     return (
         point_U,
         carry.log_L,
-        num_likelihood_evaluations,
-        direction,
-        direction_isotropic,
+        carry.num_likelihood_evaluations,
     )

@@ -11,6 +11,7 @@ from jaxns.priors import Prior
 tfpd = tfp.distributions
 
 
+@pytest.mark.requirement("REQ-151", "REQ-154")
 @pytest.mark.parametrize("dimension", [1, 3])
 def test_prior_transform_preserves_hierarchical_measure_and_dimension(dimension):
     def prior_model():
@@ -46,6 +47,7 @@ def test_prior_transform_preserves_hierarchical_measure_and_dimension(dimension)
     )
 
 
+@pytest.mark.requirement("REQ-157")
 def test_nan_likelihood_is_zero_but_sanity_check_reports_raw_output() -> None:
     def prior_model(log_likelihood):
         Prior(tfpd.Uniform(0.0, 1.0), name="value").realise()
@@ -67,6 +69,7 @@ def test_nan_likelihood_is_zero_but_sanity_check_reports_raw_output() -> None:
         model.sanity_check(jax.random.PRNGKey(1), args=(jnp.nan,), num_samples=4)
 
 
+@pytest.mark.requirement("REQ-156")
 def test_sanity_check_rejects_invalid_model_outputs() -> None:
     """Invalid model outputs fail before they can look scientifically valid."""
 
@@ -120,6 +123,7 @@ def test_sanity_check_rejects_invalid_model_outputs() -> None:
         )
 
 
+@pytest.mark.requirement("REQ-147")
 def test_init_params_forwards_model_and_explicit_args() -> None:
     """Model data and parameters remain explicit rather than closure-bound."""
 
@@ -184,6 +188,7 @@ def test_init_params_forwards_model_and_explicit_args() -> None:
     assert jnp.allclose(log_joint, log_prior + log_likelihood)
 
 
+@pytest.mark.requirement("REQ-071", "REQ-155")
 def test_periodic_coordinates_expand_in_sampler_order() -> None:
     """Whole-prior declarations become scalar flags without changing U."""
 
@@ -211,6 +216,7 @@ def test_periodic_coordinates_expand_in_sampler_order() -> None:
     )
 
 
+@pytest.mark.requirement("REQ-071", "REQ-073", "REQ-155")
 def test_periodic_coordinates_report_all_false_topology() -> None:
     """Ordinary models retain an aligned all-false topology."""
 

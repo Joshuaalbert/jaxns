@@ -39,7 +39,6 @@ from jaxns.runtime.protocol import (
 
 if TYPE_CHECKING:
     from jaxns.runtime.session import WorkerSession
-    from jaxns.sampling.ellipsoid import SamplerData
     from jaxns.sampling.protocol import (
         ConstrainedSampleBatch,
         ConstrainedSampleRequest,
@@ -50,35 +49,6 @@ if TYPE_CHECKING:
 
 class RuntimeUnavailableError(RuntimeError):
     """The configured local supervisor did not answer before the deadline."""
-
-
-def _sampler_batch_group(sampler_data: SamplerData | None) -> str:
-    """Fingerprint direction state while excluding observational counters.
-
-    GMM fit bookkeeping and completed-chain counters travel in ``State`` for
-    diagnostics and warm-refit policy, but workers do not read them when they
-    draw a direction. Including those counters would make otherwise identical
-    refills incompatible and silently collapse a worker's configured vmap.
-    """
-    execution_state = (
-        None
-        if sampler_data is None
-        else (
-            sampler_data.mixture,
-            sampler_data.centres,
-            sampler_data.radii,
-            sampler_data.rotations,
-            sampler_data.log_volumes,
-            sampler_data.log_L_at_mean,
-            sampler_data.valid,
-            sampler_data.enabled,
-            sampler_data.iso_prob,
-        )
-    )
-    return hashlib.sha256(pickle.dumps(
-        execution_state,
-        protocol=pickle.HIGHEST_PROTOCOL,
-    )).hexdigest()
 
 
 class SupervisorClient:
@@ -285,8 +255,8 @@ class SupervisorClient:
         if not tasks:
             raise ValueError("At least one distributed task is required.")
         task_ids = []
-        batch_groups = []
         payloads = []
+        groups = []
         for task_id, request in tasks:
             width = int(request.log_L_constraints.shape[0])
             if width != 1:
@@ -295,7 +265,11 @@ class SupervisorClient:
                     "batch_size controls vmap grouping."
                 )
             task_ids.append(task_id)
-            batch_groups.append(_sampler_batch_group(request.sampler_data))
+            # A worker can share one factor or peak only across identical
+            # direction laws. Per-lane seeds and donor exclusions are batched.
+            groups.append(SAMPLE if request.directions is None else hashlib.sha256(
+                pickle.dumps(request.directions, protocol=pickle.HIGHEST_PROTOCOL),
+            ).hexdigest())
             payloads.append(pickle.dumps(
                 request,
                 protocol=pickle.HIGHEST_PROTOCOL,
@@ -303,7 +277,7 @@ class SupervisorClient:
         self._submit_payloads(
             session_id,
             task_ids,
-            batch_groups,
+            groups,
             [SAMPLE] * len(task_ids),
             payloads,
         )

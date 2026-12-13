@@ -359,6 +359,16 @@ uniform policy, or the peak additional allocation for a utility policy.
 distributed run control execution parallelism separately from these scientific
 budgets. ``unlimited_samples=True`` allows the sample buffers to grow as needed.
 
+For a fixed mixture, pass a dictionary to the same argument. For example,
+``allocation_target={"evidence_improving": 3, "posterior_improving": 1}``
+assigns 75 percent weight to the evidence utility and 25 percent to posterior
+utility. Each utility is normalized to its own peak. A ``"uniform"`` entry
+weights the deficit relative to the ordinary absolute uniform target. The
+runner combines these per-contour deficits and rounds up once. Beyond the
+observed race only the weighted uniform target extends the tail. Weights must
+be finite and nonnegative with at least one positive entry. A single positive
+entry has the same behavior and defaults as its string spelling.
+
 A useful sequence is to establish evidence accuracy, inspect the represented
 posterior, then request more effective posterior samples. Continue the same
 state with a runner using the second allocation policy:

@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import psutil
+import pytest
 
 from jaxns.core import NestedSampler
 from jaxns.model import Model
@@ -33,6 +34,7 @@ def _measure_ram_growth(run_once, num_runs: int, *, clear_caches_between: bool) 
     return np.asarray(ram_py)
 
 
+@pytest.mark.requirement("REQ-251")
 def test_gh108():
     import tensorflow_probability.substrates.jax as tfp
 

@@ -285,6 +285,7 @@ def main() -> None:
     sampler = UniDimSliceSampler(
         num_slices=NUM_SLICES,
         num_phantom_samples=RETAINED_PHANTOMS,
+        whiten=False,
     )
     nested_sampler = NestedSampler(
         model=model,

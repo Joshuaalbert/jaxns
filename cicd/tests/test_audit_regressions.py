@@ -27,6 +27,7 @@ def _offset_prior_model(offset=0.0):
     return -x + offset
 
 
+@pytest.mark.requirement("REQ-246")
 def test_merge_compacts_valid_rows_and_preserves_results():
     runner = NestedSampler(
         make_toy_model(), root_allocation_degree=4,
@@ -46,6 +47,7 @@ def test_merge_compacts_valid_rows_and_preserves_results():
     )
 
 
+@pytest.mark.requirement("REQ-017", "REQ-246")
 @pytest.mark.parametrize("field", ["args", "params"])
 def test_merge_checks_input_values_at_host_boundary(field):
     state = NestedSampler(make_toy_model(), root_allocation_degree=2).initialise()
@@ -55,6 +57,7 @@ def test_merge_checks_input_values_at_host_boundary(field):
         left.merge(right)
 
 
+@pytest.mark.requirement("REQ-082", "REQ-233")
 @pytest.mark.parametrize("batch_size", [None, 3])
 @pytest.mark.parametrize("semi_positive", [False, True])
 def test_posterior_integration_ignores_undefined_zero_mass_rows(
@@ -77,6 +80,7 @@ def test_posterior_integration_ignores_undefined_zero_mass_rows(
     jax.tree.map(np.testing.assert_allclose, actual, expected)
 
 
+@pytest.mark.requirement("REQ-082", "REQ-233")
 @pytest.mark.parametrize("batch_size", [None, 3])
 @pytest.mark.parametrize("semi_positive", [False, True])
 def test_posterior_integration_padding_preserves_parameter_gradients(
@@ -97,6 +101,7 @@ def test_posterior_integration_padding_preserves_parameter_gradients(
     jax.tree.map(np.testing.assert_allclose, actual, expected)
 
 
+@pytest.mark.requirement("REQ-017", "REQ-149")
 def test_posterior_resampling_rejects_without_replacement():
     results = NestedSampler(
         make_toy_model(), root_allocation_degree=2,
@@ -105,6 +110,7 @@ def test_posterior_resampling_rejects_without_replacement():
         results.resample(2, key=jax.random.PRNGKey(1), replace=False)
 
 
+@pytest.mark.requirement("REQ-012", "REQ-014", "REQ-166")
 @pytest.mark.parametrize("permutation", [(0, 1, 2, 3), (3, 1, 0, 2)])
 def test_parent_graph_respects_contours_degrees_and_storage_indices(permutation):
     state = make_state(
@@ -130,6 +136,7 @@ def test_parent_graph_respects_contours_degrees_and_storage_indices(permutation)
     )
 
 
+@pytest.mark.requirement("REQ-247")
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("axis", [0, 1, -1])
 def test_signed_logspace_cumsum_preserves_sign_changes(reverse, axis):
@@ -144,6 +151,7 @@ def test_signed_logspace_cumsum_preserves_sign_changes(reverse, axis):
     np.testing.assert_allclose(actual, expected, atol=1e-14)
 
 
+@pytest.mark.requirement("REQ-019", "REQ-020")
 def test_json_round_trip_restores_nested_numpy_arrays():
     original = TreeField({
         "nested": (TreeField(jnp.asarray([1.0, np.nan])), None),
@@ -165,6 +173,7 @@ class UnserializablePayload:
         raise AttributeError("payload serialization failed")
 
 
+@pytest.mark.requirement("REQ-020", "REQ-086", "REQ-087")
 def test_serialization_failure_does_not_publish_checkpoint(tmp_path):
     with (
         CheckpointManager(tmp_path) as manager,
@@ -174,6 +183,7 @@ def test_serialization_failure_does_not_publish_checkpoint(tmp_path):
     assert not (tmp_path / "CHECKPOINT").exists()
 
 
+@pytest.mark.requirement("REQ-248")
 @pytest.mark.parametrize("wrap", [partial, jax.jit])
 def test_models_accept_partial_and_jit_wrappers(wrap):
     expected = Model(_offset_prior_model)
@@ -191,6 +201,7 @@ def test_models_accept_partial_and_jit_wrappers(wrap):
         )
 
 
+@pytest.mark.requirement("REQ-009", "REQ-110")
 def test_runner_owns_phantom_collection_with_explicit_sampler():
     runner = NestedSampler(
         make_toy_model(), sampler=UniDimSliceSampler(num_slices=4),
@@ -205,6 +216,7 @@ def test_runner_owns_phantom_collection_with_explicit_sampler():
     assert config.num_phantom_samples == 3
 
 
+@pytest.mark.requirement("REQ-017")
 @pytest.mark.parametrize("field", [
     "root_allocation_degree", "replacement_width", "delta_K",
     "initial_capacity", "max_samples",
@@ -215,6 +227,7 @@ def test_run_counts_reject_nonintegers(field):
         runner.initialise()
 
 
+@pytest.mark.requirement("REQ-014", "REQ-167")
 def test_parent_graph_assigns_zero_arrivals_to_sentinel_and_respects_plateaus():
     # The sentinel and real zero-likelihood parents share -inf in storage.
     # Degrees and strictness still determine a compatible allocation of edges.
@@ -234,6 +247,7 @@ def test_parent_graph_assigns_zero_arrivals_to_sentinel_and_respects_plateaus():
     np.testing.assert_array_equal(actual_contours, state.samples.log_L_constraints[children])
 
 
+@pytest.mark.requirement("REQ-248")
 def test_partial_model_bindings_have_distinct_compilation_identity():
     key = jax.random.PRNGKey(307)
     for wrap in (lambda f: f, jax.jit):
@@ -244,6 +258,7 @@ def test_partial_model_bindings_have_distinct_compilation_identity():
         np.testing.assert_allclose(two.log_likelihood(u) - one.log_likelihood(u), 1.0)
 
 
+@pytest.mark.requirement("REQ-248")
 def test_model_preserves_python_decorator_likelihood_semantics():
     @wraps(_offset_prior_model)
     def decorated(*args, **kwargs):
@@ -256,6 +271,7 @@ def test_model_preserves_python_decorator_likelihood_semantics():
         np.testing.assert_allclose(model.log_likelihood(u), 2.0 * plain.log_likelihood(u))
 
 
+@pytest.mark.requirement("REQ-006", "REQ-019", "REQ-020", "REQ-086")
 def test_state_json_round_trip_preserves_model_inputs_and_host_arrays():
     runner = NestedSampler(Model(_offset_prior_model), root_allocation_degree=2)
     state = runner.initialise(args=(3.0,))
@@ -266,6 +282,7 @@ def test_state_json_round_trip_preserves_model_inputs_and_host_arrays():
     np.testing.assert_allclose(restored.to_result().log_Z_mean, state.to_result().log_Z_mean)
 
 
+@pytest.mark.requirement("REQ-017")
 @pytest.mark.parametrize("field,value", [
     ("version", 2), ("leaves", {}), ("treedef", None),
 ])
@@ -276,6 +293,7 @@ def test_json_rejects_malformed_envelope(field, value):
         TreeField.from_json(encoded)
 
 
+@pytest.mark.requirement("REQ-017")
 @pytest.mark.parametrize("execution", ["goal", "single", "distributed"])
 def test_resume_rejects_incompatible_phantom_width_before_execution(execution):
     runner = NestedSampler(make_toy_model(), root_allocation_degree=2)
@@ -295,6 +313,7 @@ def test_resume_rejects_incompatible_phantom_width_before_execution(execution):
                 runner.run_single_iteration(state)
 
 
+@pytest.mark.requirement("REQ-075", "REQ-078", "REQ-079")
 def test_capacity_limited_state_resumes_after_explicit_budget_increase():
     runner = NestedSampler(
         make_toy_model(), root_allocation_degree=2, replacement_width=1,

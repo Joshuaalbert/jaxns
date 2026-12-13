@@ -19,6 +19,7 @@ from jaxns.shrinkage.classic import (
 )
 
 
+@pytest.mark.requirement("REQ-172", "REQ-173", "REQ-189")
 @pytest.mark.parametrize("order", [
     (5, 2, 0, 4, 1, 3),
     (0, 2, 1, 4, 3, 5),
@@ -59,6 +60,7 @@ def test_stored_sample_permutation_preserves_evidence_and_posterior(order):
     )
 
 
+@pytest.mark.requirement("REQ-184", "REQ-186")
 def test_evidence_mass_is_nonnegative_and_posterior_is_normalized():
     state = make_state(
         root_out_degree=5,
@@ -82,6 +84,7 @@ def test_evidence_mass_is_nonnegative_and_posterior_is_normalized():
     np.testing.assert_array_equal(mass[5:], 0.0)
 
 
+@pytest.mark.requirement("REQ-166", "REQ-167", "REQ-212")
 @pytest.mark.parametrize("allocation_target", [
     "uniform", "evidence_improving", "posterior_improving",
 ])
@@ -126,6 +129,7 @@ def test_completed_race_law_depends_on_edges_not_allocation_policy(allocation_ta
     assert int(state.root_out_degree) > 0
 
 
+@pytest.mark.requirement("REQ-204", "REQ-237", "REQ-245")
 def test_final_phantom_inference_leaves_state_and_continuation_unchanged():
     runner = NestedSampler(
         model=make_toy_model(), root_allocation_degree=16, replacement_width=2,
@@ -149,6 +153,7 @@ def test_final_phantom_inference_leaves_state_and_continuation_unchanged():
     jax.tree.map(np.testing.assert_array_equal, replay, state)
 
 
+@pytest.mark.requirement("REQ-231")
 def test_phantom_evidence_requires_collected_metadata():
     state = NestedSampler(
         model=make_toy_model(), root_allocation_degree=4,

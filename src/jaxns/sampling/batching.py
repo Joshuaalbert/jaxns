@@ -65,16 +65,17 @@ def sample_complete_chains(
     nested JIT would instead try to interpret them as dynamic arrays.
     """
 
-    def sample_one(sample_key, constraint, seed_u, seed_log_likelihood):
+    def sample_one(sample_key, constraint, seed_u, seed_log_likelihood, seed_id):
         seed = SeedPoint(U0=seed_u, log_L0=seed_log_likelihood)
-        return sampler.get_sample_with_diagnostics(
+        return sampler._get_sample_in_context(
             sample_key,
             constraint,
             seed,
+            request.directions,
+            seed_id,
             model=model,
             args=args,
             params=params,
-            sampler_data=request.sampler_data,
         )
 
     batch_size = request.log_L_constraints.shape[0]
@@ -84,6 +85,7 @@ def sample_complete_chains(
             request.log_L_constraints[0],
             jax.tree.map(lambda values: values[0], request.seed_points.U0),
             request.seed_points.log_L0[0],
+            request.seed_id_array()[0],
         )
         sampled = jax.tree.map(lambda value: value[None], sampled)
     else:
@@ -92,22 +94,19 @@ def sample_complete_chains(
             request.log_L_constraints,
             request.seed_points.U0,
             request.seed_points.log_L0,
+            request.seed_id_array(),
         )
     (
         U_samples,
         log_likelihoods,
         num_evals,
         phantom_samples,
-        num_directions,
-        num_isotropic,
     ) = sampled
     return ConstrainedSampleBatch(
         U_samples=U_samples,
         log_likelihoods=log_likelihoods,
         num_likelihood_evaluations=num_evals,
         phantom_samples=phantom_samples,
-        num_directions=num_directions,
-        num_isotropic=num_isotropic,
     )
 
 
@@ -150,8 +149,6 @@ def sample_request(
             ),
             valid_mask=jnp.zeros((width,), mp_policy.bool_dtype),
         ),
-        num_directions=jnp.zeros((width,), mp_policy.count_dtype),
-        num_isotropic=jnp.zeros((width,), mp_policy.count_dtype),
     )
 
     def draw_roots(unused):
@@ -181,6 +178,7 @@ def sample_request(
             from_root=jnp.zeros_like(chain_valid),
             log_L_constraints=fill(request.log_L_constraints),
             seed_points=jax.tree.map(fill, request.seed_points),
+            seed_ids=fill(request.seed_id_array()),
         )
         sampled = sampler.get_samples(
             chains, model=model, args=args, params=params,

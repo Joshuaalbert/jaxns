@@ -8,7 +8,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
 import jax
@@ -16,6 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 from jaxctx import CtxParams
 
+from jaxns.algorithm.allocation import AllocationChoice
 from jaxns.algorithm.depth import (
     MAX_SAMPLES_REACHED,
     CoreWorkBatch,
@@ -26,6 +27,7 @@ from jaxns.algorithm.depth import (
     _insert_thread_head,
     _plan_scheduled_work_batch,
     _publish_seed_source,
+    _refresh_directions,
     _refresh_likelihood_order,
     _release_thread_heads,
     _resize_depth_state,
@@ -236,50 +238,6 @@ class DistributedState(PureDataclassPytree):
         """Return the ordinary user-facing result from committed samples."""
         return self.to_state().to_result()
 
-    def fit_gmm_directions(
-            self,
-            *,
-            num_components: int | None = None,
-            num_iterations: int = 10,
-            iso_prob: float = 1e-2,
-            regularisation: float = 1e-6,
-    ) -> DistributedState:
-        """Fit directions from committed classics on a drained checkpoint."""
-        self._ensure_direction_boundary()
-        return dataclasses.replace(
-            self,
-            state=self.state.fit_gmm_directions(
-                num_components=num_components,
-                num_iterations=num_iterations,
-                iso_prob=iso_prob,
-                regularisation=regularisation,
-            ),
-        )
-
-    def iso_directions(self) -> DistributedState:
-        """Force exact isotropic directions on a drained checkpoint."""
-        self._ensure_direction_boundary()
-        return dataclasses.replace(self, state=self.state.iso_directions())
-
-    def gmm_directions(self) -> DistributedState:
-        """Re-enable retained GMM directions on a drained checkpoint."""
-        self._ensure_direction_boundary()
-        return dataclasses.replace(self, state=self.state.gmm_directions())
-
-    def _ensure_direction_boundary(self) -> None:
-        """Reject direction-law changes while dispatched work is in flight."""
-        if (
-            self.pending
-            or int(self.reservations.num_reserved) != 0
-            or self.depth_active
-            or self.state.scheduler_data is not None
-        ):
-            raise RuntimeError(
-                "Direction fitting and toggling require a drained distributed "
-                "state."
-            )
-
-
 DistributedState.register_pytree()
 
 
@@ -428,6 +386,7 @@ def _prepare_task(
         reserved_valid,
     )
 
+    state = _refresh_directions(state, schedule, work, sampler, sample_key)
     seed_points = SeedPoint(
         U0=jax.tree.map(
             lambda values: values[work.seed_idx],
@@ -438,11 +397,12 @@ def _prepare_task(
         ),
     )
     request = ConstrainedSampleRequest(
+        directions=sampler.direction_context(state.covariance_data, state.log_L_supremum),
+        seed_ids=work.seed_idx,
         keys=jax.random.split(sample_key, dispatch_width),
         valid=work.valid,
         log_L_constraints=work.log_L_constraint,
         seed_points=seed_points,
-        sampler_data=state.sampler_data,
         from_root=work.parent_idx < 0,
     )
     has_work = work.num_valid > 0
@@ -706,11 +666,7 @@ class DistributedNestedSampler:
             sampler: AbstractSampler | None = None,
             depth_condition: DepthCondition | None = None,
             collect_phantom_samples: bool = False,
-            allocation_target: Literal[
-                "uniform",
-                "evidence_improving",
-                "posterior_improving",
-            ] = "uniform",
+            allocation_target: AllocationChoice = "uniform",
             delta_K: int | None = None,
             initial_capacity: int | None = None,
             unlimited_samples: bool = False,
@@ -863,6 +819,7 @@ class DistributedNestedSampler:
         )
         state = dataclasses.replace(
             state,
+            covariance_data=config.sampler.initialise_covariance(config.dimension),
             random_key=run_key,
             goal_key=run_key,
             depth_reached=jnp.asarray(True, mp_policy.bool_dtype),
@@ -1264,6 +1221,9 @@ class DistributedNestedSampler:
             distributed.state.args,
             distributed.state.params,
         )
+        configured = distributed.state.with_sampler_geometry(config.sampler, config.dimension)
+        if configured is not distributed.state:
+            distributed = dataclasses.replace(distributed, state=configured)
         saved_phantoms = distributed.state.samples.phantom_samples.log_L.shape[1]
         if saved_phantoms != config.num_phantom_samples:
             raise ValueError(
@@ -1674,7 +1634,7 @@ class DistributedNestedSampler:
                 distributed.state,
                 depth_cond,
                 replacement_width=planning_width,
-                allocation_target=self.allocation_target,
+                allocation_target=config.allocation_target,
                 root_degree=int(config.root_allocation_degree),
                 delta_K=int(config.delta_K),
             )
@@ -1799,8 +1759,9 @@ class DistributedNestedSampler:
                                 host_request.seed_points.log_L0[lane:lane + 1]
                             ),
                         ),
-                        sampler_data=host_request.sampler_data,
                         from_root=host_request.from_root[lane:lane + 1],
+                        directions=host_request.directions,
+                        seed_ids=host_request.seed_ids[lane:lane + 1],
                     ),
                 )
                 for lane in range(num_tasks)

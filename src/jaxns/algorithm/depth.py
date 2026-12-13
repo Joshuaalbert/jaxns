@@ -9,6 +9,8 @@ import jax.numpy as jnp
 
 from jaxns.algorithm.allocation import (
     AllocationPlan,
+    AllocationWeights,
+    ResolvedAllocation,
     VolumePath,
     build_allocation_plan,
     expected_volume_path,
@@ -22,6 +24,7 @@ from jaxns.algorithm.scheduler import (
     ThreadSchedule,
     _insert_seed_reservation,
     _seed_reservation_contains,
+    source_log_volume,
 )
 from jaxns.constrained_sampler import (
     AbstractSampler,
@@ -35,6 +38,7 @@ from jaxns.samples import Samples, SeedPoint
 from jaxns.sampling.batching import (
     sample_request,
 )
+from jaxns.sampling.covariance import refresh_covariance
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
@@ -809,6 +813,7 @@ def _new_thread_schedule(
     return ThreadSchedule(
         block_state=block_state,
         seed_block_state=seed_block_state,
+        seed_log_x=source_log_volume(seed_block_state),
         start_block=start_block,
         terminal_block=terminal_block,
         multiplicity=multiplicity,
@@ -2256,6 +2261,32 @@ def _insert_thread_head(
     )
 
 
+def _refresh_directions(
+        state: State, schedule: ThreadSchedule, work: CoreWorkBatch,
+        sampler: AbstractSampler, key: PRNGKey,
+) -> State:
+    """Refresh at the shallowest dispatched parent, once per volume interval."""
+    data = state.covariance_data
+    settings = sampler.covariance_refresh()
+    if data is None or settings is None:
+        return state
+    constrained = work.valid & (work.parent_idx >= 0)
+    contour = jnp.min(jnp.where(constrained, work.log_L_constraint, jnp.inf))
+    blocks = schedule.seed_block_state
+    rank = jnp.searchsorted(blocks.log_L_blocks, contour, side="right") - 1
+    log_x = jnp.where(rank >= 0, schedule.seed_log_x[jnp.maximum(rank, 0)], 0.0)
+    # Source publication has already computed the volume path. Each dispatch
+    # only looks up its parent; the matrix product runs inside the e-fold guard.
+    def refresh(_):
+        return refresh_covariance(
+            data, jax.random.fold_in(key, 315), state.samples, state.num_samples,
+            contour, log_x, *settings,
+        )
+
+    data = jax.lax.cond(jnp.any(constrained), refresh, lambda _: data, None)
+    return dataclasses.replace(state, covariance_data=data)
+
+
 def _sample_work_batch(
         key: PRNGKey,
         state: State,
@@ -2276,10 +2307,11 @@ def _sample_work_batch(
     # so both execution modes use exactly the same continuation law.
     request = ConstrainedSampleRequest(
         keys=keys,
+        directions=sampler.direction_context(state.covariance_data, state.log_L_supremum),
+        seed_ids=work.seed_idx,
         valid=work.valid,
         log_L_constraints=work.log_L_constraint,
         seed_points=seed_points,
-        sampler_data=state.sampler_data,
         from_root=work.parent_idx < 0,
     )
     return sample_request(
@@ -2340,23 +2372,6 @@ def _accept_work_batch(
         batch.U_samples,
     )
     improves = candidate_log_L > state.log_L_supremum
-    sampler_data = state.sampler_data
-    if sampler_data is not None:
-        sampler_data = dataclasses.replace(
-            sampler_data,
-            num_directions=(
-                sampler_data.num_directions
-                + jnp.sum(
-                    jnp.where(work.valid, batch.num_directions, 0)
-                ).astype(mp_policy.count_dtype)
-            ),
-            num_isotropic=(
-                sampler_data.num_isotropic
-                + jnp.sum(
-                    jnp.where(work.valid, batch.num_isotropic, 0)
-                ).astype(mp_policy.count_dtype)
-            ),
-        )
     return dataclasses.replace(
         state,
         root_out_degree=(
@@ -2395,7 +2410,6 @@ def _accept_work_batch(
             if update_likelihood_order
             else state.likelihood_order
         ),
-        sampler_data=sampler_data,
     )
 
 
@@ -2483,6 +2497,7 @@ def _publish_seed_source(state: State) -> State:
     schedule = dataclasses.replace(
         schedule,
         seed_block_state=source.block_state,
+        seed_log_x=source_log_volume(source.block_state),
         seed_count=source.count,
         previous_seedable=source.previous_seedable,
         seed_birth_contours=source.birth_contours,
@@ -2513,7 +2528,7 @@ def _build_depth_view(
         state: State,
         depth_cond: DepthCondition,
         *,
-        allocation_target: str,
+        allocation_target: ResolvedAllocation,
         root_degree: int,
         delta_K: int,
 ) -> tuple[BlockState, AllocationPlan, BoolArray, IntArray]:
@@ -2545,17 +2560,14 @@ def _build_depth_view(
         block_state=block_state,
     )
     relevant = _depth_relevant_blocks(plan, depth_cond)
-    if allocation_target == "uniform":
-        tail_K = (
-            jnp.asarray(root_degree, mp_policy.count_dtype)
-            + jnp.asarray(delta_K, mp_policy.count_dtype)
-            * state.allocation_loop_iter
-        )
-    else:
-        # Utility is defined from downstream evidence/posterior value at the
-        # frozen race. There is no utility beyond its final observed contour;
-        # an overshooting edge already overfills that zero target.
-        tail_K = jnp.asarray(0, mp_policy.count_dtype)
+    # Beyond the observed race, only the uniform policy requests new lineages.
+    uniform = (
+        allocation_target.uniform if type(allocation_target) is AllocationWeights
+        else float(allocation_target == "uniform")
+    )
+    tail_K = jnp.ceil(
+        uniform * (root_degree + delta_K * state.allocation_loop_iter)
+    ).astype(mp_policy.count_dtype)
     return block_state, plan, relevant, tail_K
 
 
@@ -2632,7 +2644,7 @@ def _start_schedule_round(
         depth_cond: DepthCondition,
         *,
         replacement_width: int,
-        allocation_target: str,
+        allocation_target: ResolvedAllocation,
         root_degree: int,
         delta_K: int,
 ) -> State:
@@ -2731,21 +2743,24 @@ def _run_depth(
     checkpointed runs, without evaluating a goal or changing the schedule.
     """
 
+    schedule = state.scheduler_data
+    if schedule is None:
+        raise ValueError("Compiled depth requires a materialised schedule.")
+    capacity = state.samples.log_likelihoods.shape[0]
+    width = schedule.valid.shape[0]
+    # A physical resize must not split a random batch. Otherwise a lane that
+    # would use the current batch key is deferred to the next key. Only the
+    # scientific hard limit can truncate a batch, including a one-slot tail.
+    growable = max_samples is None or capacity < max_samples
+    last_batch_start = capacity - (width if growable else 1)
+    sample_limit = capacity if max_samples is None else min(capacity, max_samples)
+
     def cond(carry: _DepthCarry):
         # One planning round owns exactly one frozen maximal-thread schedule.
         # Draining it returns to Python so the newly exposed tail can be
         # inspected cheaply. If expected depth is not yet reached, Python
         # constructs another round at the same outer allocation target.
-        has_buffer = (
-            carry.state.num_samples
-            < carry.state.samples.log_likelihoods.shape[0]
-        )
-        sample_limit = jnp.asarray(
-            carry.state.samples.log_likelihoods.shape[0],
-            mp_policy.count_dtype,
-        )
-        if max_samples is not None:
-            sample_limit = jnp.asarray(max_samples, mp_policy.count_dtype)
+        has_buffer = carry.state.num_samples <= last_batch_start
         below_global_limit = carry.state.num_samples < sample_limit
         within_budget = jnp.asarray(True, mp_policy.bool_dtype)
         if max_batches is not None:
@@ -2769,20 +2784,8 @@ def _run_depth(
 
     def body(carry: _DepthCarry):
         plan_key, sample_key, next_key = jax.random.split(carry.key, 3)
-        sample_limit = jnp.asarray(
-            carry.state.samples.log_likelihoods.shape[0],
-            mp_policy.count_dtype,
-        )
-        if max_samples is not None:
-            sample_limit = jnp.asarray(max_samples, mp_policy.count_dtype)
         max_valid_lanes = (
-            jnp.minimum(
-                sample_limit,
-                jnp.asarray(
-                    carry.state.samples.log_likelihoods.shape[0],
-                    mp_policy.count_dtype,
-                ),
-            ).astype(mp_policy.index_dtype)
+            jnp.asarray(sample_limit, mp_policy.index_dtype)
             - carry.state.num_samples.astype(mp_policy.index_dtype)
         )
         schedule, work = _plan_scheduled_work_batch(
@@ -2791,15 +2794,16 @@ def _run_depth(
             carry.schedule,
             max_valid_lanes,
         )
+        sampling_state = _refresh_directions(carry.state, schedule, work, sampler, sample_key)
         sampled_batch = _sample_work_batch(
             sample_key,
-            carry.state,
+            sampling_state,
             sampler,
             work,
         )
         insert_idx = carry.state.num_samples
         next_state = _accept_work_batch(
-            carry.state,
+            sampling_state,
             work,
             sampled_batch,
             # The frozen schedule never consumes likelihood order. Publishing
@@ -2851,9 +2855,6 @@ def _run_depth(
         needs_growth=jnp.asarray(False, mp_policy.bool_dtype),
         depth_reached=jnp.asarray(False, mp_policy.bool_dtype),
     )
-    schedule = state.scheduler_data
-    if schedule is None:
-        raise ValueError("Compiled depth requires a materialised schedule.")
     # Planning precedes the per-depth key split so every large `_run_depth`
     # call has one stable Pytree signature. Restore the established reservoir
     # key here when this is a newly materialised round; physical resumes retain
@@ -2894,10 +2895,7 @@ def _run_depth(
         ),
     )
     terminal = termination_reason != 0
-    storage_full = (
-        final_carry.state.num_samples
-        >= final_carry.state.samples.log_likelihoods.shape[0]
-    )
+    storage_full = final_carry.state.num_samples > last_batch_start
     needs_growth = jnp.logical_and(
         jnp.logical_not(terminal),
         final_carry.schedule.active & storage_full,

@@ -2,6 +2,7 @@
 
 import jax
 import numpy as np
+import pytest
 from jax import numpy as jnp
 
 from jaxns.algorithm.depth import _decompose_gap
@@ -27,6 +28,7 @@ def _coverage(
     return np.cumsum(difference[:-1])
 
 
+@pytest.mark.requirement("REQ-070", "REQ-096", "REQ-205", "REQ-207")
 def test_jax_decomposition_matches_python_reference_and_exact_coverage():
     rng = np.random.default_rng(290)
     compiled_decomposition = jax.jit(_decompose_gap)
@@ -57,6 +59,7 @@ def test_jax_decomposition_matches_python_reference_and_exact_coverage():
         assert count <= gap.size
 
 
+@pytest.mark.requirement("REQ-096")
 def test_decomposition_keeps_large_multiplicity_compressed():
     gap = np.asarray([0, 1_000_000_000, 1_000_000_000, 0])
     starts, terminals, multiplicities = decompose_gap_python(gap)

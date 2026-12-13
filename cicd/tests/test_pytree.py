@@ -1,5 +1,6 @@
 import jax
 import numpy as np
+import pytest
 from jax import numpy as jnp
 
 from jaxns.pytree import TreeField, pytree_ravel
@@ -12,6 +13,7 @@ def _make_tree_field() -> TreeField[dict[str, jax.Array]]:
     })
 
 
+@pytest.mark.requirement("REQ-256")
 def test_treefield_helper_methods_return_wrapped_treefield():
     field = _make_tree_field()
 
@@ -39,6 +41,7 @@ def test_treefield_helper_methods_return_wrapped_treefield():
     assert normal_shapes == field_shapes
 
 
+@pytest.mark.requirement("REQ-256")
 def test_treefield_arithmetic_preserves_wrapper_contract():
     field = _make_tree_field()
     other = TreeField({
@@ -71,6 +74,7 @@ def test_treefield_arithmetic_preserves_wrapper_contract():
     np.testing.assert_allclose((-field).tree['a'], jnp.asarray([-1.0, -2.0]))
 
 
+@pytest.mark.requirement("REQ-256")
 def test_treefield_matmul_matches_dense_matrix_product():
     field = _make_tree_field()
     flat_field, _ = pytree_ravel(field)

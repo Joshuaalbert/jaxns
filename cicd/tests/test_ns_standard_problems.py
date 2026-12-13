@@ -10,6 +10,12 @@ from jax.scipy.linalg import solve_triangular
 from jax.scipy.special import logsumexp
 from tensorflow_probability.substrates import jax as tfp
 
+from cicd.tests.stiff_ridge import REFERENCE_LOG_Z, build_ridge_model
+from jaxns.constrained_sampler import (
+    AbstractSampler,
+    ReflectionSampler,
+    UniDimSliceSampler,
+)
 from jaxns.core import NestedSampler
 from jaxns.diagnostics.reference import bruteforce_evidence
 from jaxns.model import Model
@@ -33,6 +39,10 @@ class StandardProblemCase:
     name: str
     build_case: Callable
     run_seed: int = 42
+    sampler: AbstractSampler | None = None
+    roots: int | None = None
+    classic_sigma: float = 3.0
+    evidence_draws: int = 1000
 
 
 def _log_normal(x, mean, cov):
@@ -85,6 +95,10 @@ def _basic_model_case():
     model = _build_basic_model()
     log_Z_true = bruteforce_evidence(model=model, grid_res=200)
     return model, log_Z_true
+
+
+def _stiff_ridge_case():
+    return build_ridge_model(), REFERENCE_LOG_Z
 
 
 def _basic_prior_model():
@@ -489,13 +503,31 @@ STANDARD_PROBLEM_CASES = [
         'jones_scalar',
         _jones_scalar_model_case,
         run_seed=1001,
+        # On the same tree 1,000 draws put the conditioned reference at
+        # 2.0024 SD. Two larger ensembles agree at 1.918 and 1.926 SD.
+        # Resolve the conditional moments before applying the two-SD gate.
+        evidence_draws=4096,
     ),
-    StandardProblemCase('basic_mvn', _basic_mvn_model_case),
+    # This eight-dimensional Gaussian has prior correlation 0.99. Comparing
+    # 5D and 10D slices on eight independent trees improved conditioned RMSE
+    # from 0.200 to 0.129 nats, with classic RMSE also improving (#315).
+    StandardProblemCase(
+        'basic_mvn', _basic_mvn_model_case,
+        sampler=UniDimSliceSampler(num_slices=80),
+    ),
     StandardProblemCase('spike_slab', _spike_slab_model_case),
     StandardProblemCase('spike_slab10', _spike_slab10_model_case),
     StandardProblemCase('weak_curved_mvn8', _weak_curved_mvn8_model_case),
     StandardProblemCase('weak_curved_spike_slab8', _weak_curved_spike_slab8_model_case),
     StandardProblemCase('weak_curved_spike_slab10', _weak_curved_spike_slab10_model_case),
+    # Two coordinate sweeps free the nuisance axes, while the dense reflected
+    # trajectories still move along the curved ridge. Both budgets used the
+    # reported 150 roots in the independent comparison in issue #315.
+    StandardProblemCase(
+        'stiff_curved_ridge18', _stiff_ridge_case,
+        sampler=ReflectionSampler(num_cycles=36, coordinate_slices=True),
+        roots=150, classic_sigma=2.0,
+    ),
 ]
 
 STANDARD_PROBLEM_CASES_BY_NAME = {
@@ -506,6 +538,7 @@ STANDARD_PROBLEM_MODEL_BUILDERS_BY_NAME = {
     'basic': _build_basic_model,
     'spike_slab': _build_spike_slab_model,
     'weak_curved_spike_slab8': _build_weak_curved_spike_slab8_model,
+    'stiff_curved_ridge18': build_ridge_model,
 }
 
 
@@ -525,11 +558,17 @@ def make_standard_problem_node(case_name: str) -> StandardProblemNode:
     return StandardProblemNode(case_name=case_name)
 
 
+@pytest.mark.requirement("REQ-125", "REQ-126", "REQ-230")
 @pytest.mark.parametrize("collect_phantom_samples", [False, True])
 @pytest.mark.parametrize(
     "case",
-    STANDARD_PROBLEM_CASES,
-    ids=lambda case: case.name,
+    [
+        pytest.param(
+            case, id=case.name,
+            marks=pytest.mark.requirement("REQ-127") if case.name == "stiff_curved_ridge18" else (),
+        )
+        for case in STANDARD_PROBLEM_CASES
+    ],
 )
 def test_nested_sampling_run_results(case, collect_phantom_samples):
     """Release gate for v2 tolerances and expectation/MC agreement."""
@@ -537,6 +576,8 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
     ns = NestedSampler(
         model=model,
         collect_phantom_samples=collect_phantom_samples,
+        sampler=case.sampler,
+        root_allocation_degree=case.roots,
     )
     state = ns.run(jax.random.PRNGKey(case.run_seed))
     results = state.to_result().trim()
@@ -560,7 +601,7 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
     # retained phantoms. Phantom conditioning is a distinct posterior update
     # and is checked separately against the known evidence below.
     classic_shrinkage = results.sample_evidence(
-        num_samples=1000,
+        num_samples=case.evidence_draws,
         phantom_conditioning=False,
         key=jax.random.PRNGKey(20260823),
     )
@@ -579,7 +620,7 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
         # storage policy changes. Full-retention uncertainty can be narrower
         # without calibrated coverage (see benchmarks/issue_307/README.md).
         evidence = results.sample_evidence(
-            num_samples=1000,
+            num_samples=case.evidence_draws,
             phantom_conditioning=True,
             num_phantoms=min(model.U_ndims(), results.log_L_phantom.shape[1]),
             key=jax.random.PRNGKey(20260823),
@@ -590,17 +631,18 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
     log_Z_ensemble_mean = np.mean(log_Z_samples)
     log_Z_ensemble_std = np.std(log_Z_samples)
 
-    # These are the unchanged v2 release tolerances. The new core must not
-    # weaken them.
-    np.testing.assert_allclose(
-        results.log_Z_mean,
-        log_Z_true,
-        atol=3.0 * results.log_Z_uncert,
-        rtol=0,
+    # Historical cases retain their v2 tolerances. The stiff ridge also
+    # requires the deterministic classic estimate to meet two sigma.
+    estimates = (
+        ("classic", results.log_Z_mean, results.log_Z_uncert, case.classic_sigma),
+        ("phantom MC" if collect_phantom_samples else "classic MC",
+         log_Z_ensemble_mean, log_Z_ensemble_std, 2.0),
     )
-    np.testing.assert_allclose(
-        log_Z_ensemble_mean,
-        log_Z_true,
-        atol=2.0 * log_Z_ensemble_std,
-        rtol=0,
-    )
+    # Report both estimators even when the first one misses. Each checks
+    # its own quoted uncertainty against the same independently known truth.
+    misses = [
+        f"{name} {float(mean):.6g} +/- {float(sigma):.6g} ({limit:g}-sigma gate)"
+        for name, mean, sigma, limit in estimates
+        if not bool(np.less_equal(abs(mean - log_Z_true), limit * sigma))
+    ]
+    assert not misses, f"Reference log Z {float(log_Z_true):.6g}, " + ", ".join(misses)

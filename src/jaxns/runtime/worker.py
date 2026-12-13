@@ -419,19 +419,12 @@ def _fence_process(
 
 def _combine_requests(requests, request_type, seed_type, jnp, jax):
     """Stack compatible scalar logical threads into one device call."""
-    first = requests[0]
-    # The local scientific client fingerprints direction state and the
-    # JAX-free coordinator groups only matching fingerprints. Re-serializing
-    # potentially large ellipsoid state here would put host work on every
-    # worker hot path. Fit bookkeeping and completed-chain counters may differ
-    # within a group, but the sampler never reads them; every field that can
-    # affect a direction is identical, so using the first execution state is
-    # intentional.
-
     def concatenate(*values):
         return jnp.concatenate(values, axis=0)
 
     return request_type(
+        directions=requests[0].directions,
+        seed_ids=concatenate(*(request.seed_id_array() for request in requests)),
         keys=concatenate(*(request.keys for request in requests)),
         valid=concatenate(*(request.valid for request in requests)),
         from_root=concatenate(*(request.from_root for request in requests)),
@@ -447,7 +440,6 @@ def _combine_requests(requests, request_type, seed_type, jnp, jax):
                 request.seed_points.log_L0 for request in requests
             )),
         ),
-        sampler_data=first.sampler_data,
     )
 
 

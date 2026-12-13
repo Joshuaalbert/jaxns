@@ -147,16 +147,19 @@ chain to move across an artificial seam without changing the prior measure.
 The declaration applies to the complete realised prior; cyclic categorical
 variables are not supported.
 
-Periodic coordinates currently require isotropic slice directions. Runs begin
-with exact isotropic directions, and `state.iso_directions()` explicitly keeps
-or returns a state to that mode. Calling `state.fit_gmm_directions(...)` for a
-periodic model fails because the Euclidean GMM can split a seam-crossing mode;
-toroidal GMM geometry is tracked in
-[issue #276](https://github.com/Joshuaalbert/jaxns/issues/276). The
-[Jones-scalar example](docs/examples/Jones_scalar_modelling.ipynb) demonstrates
-a periodic calibration phase together with DTEC, clock, and unknown noise.
+Periodic slice moves draw a fresh chart around the seam. The ordinary sampler
+uses isotropic directions for periodic models. On nonperiodic multidimensional
+models it whitens directions using the covariance above the contour. Set
+`whiten=False` for explicitly isotropic sampling. Exact-Hessian slice
+directions and midpoint reflections support differentiable models.
 
 ## Run nested sampling locally
+
+The runner accepts `sampler=UniDimSliceSampler(num_slices=90)` or
+`sampler=ReflectionSampler()`. Exact-Hessian directions are opt-in through
+`UniDimSliceSampler(num_slices=90, use_exact_hessian=True)`. The sampler
+settings and derivative costs are described in the
+[constrained sampler guide](docs/user-guide/constrained_samplers.rst).
 
 ```python
 from jaxns.core import NestedSampler
@@ -195,20 +198,15 @@ posterior = results.resample(1000, key=jax.random.PRNGKey(7))
 mean_slope = posterior.integrate_fn_over_posterior(lambda x: x["slope"])
 ```
 
-Phantom collection and evidence conditioning are separate choices. The
-runner retains every intermediate state from each chain when collection is
-enabled: `num_slices - 1` phantoms, with the final transition reserved for the
-classic replacement. This policy also applies to explicitly supplied samplers.
-At evidence time, `num_phantoms=None` uses every retained state; an explicit
-value uses that many states from the same start prefix without rerunning nested
-sampling. Retaining more states increases result/checkpoint memory, while a
-shorter evidence prefix is physically sliced before JAX compilation so its
-unused suffix adds no MC-kernel work.
+Leave phantom collection off (the default) for posterior samples or classic
+evidence. Enable it before a run when you want to compare evidence estimates
+from the same tree. Conditioning can improve the point estimate and can also
+give optimistic error bars. Independent runs help assess the uncertainty.
+The guide shows how to compare both estimates and when the extra storage is
+worthwhile. [Phantom collection and evidence conditioning](docs/user-guide/phantom_conditioning.rst).
 
-Classic conditioning is the default for Monte Carlo evidence. Set
-`phantom_conditioning=True` to use retained phantoms. See the
-[API migration note](docs/design/API_CLEANUP.md) for the removed v2 names and
-the model-independent constrained-sampler interface.
+The [API migration note](docs/design/API_CLEANUP.md) covers the v2 names and
+the model-independent sampler interface.
 
 A fixed-seed CPU run of the example above produces this summary:
 

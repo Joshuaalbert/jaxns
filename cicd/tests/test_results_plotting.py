@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import matplotlib
 import numpy as np
+import pytest
 from jax import numpy as jnp
 from jax import tree_util
 
@@ -94,6 +95,7 @@ def _make_fake_results(num_samples: int = 64) -> NestedSamplerResults:
     )
 
 
+@pytest.mark.requirement("REQ-133")
 def test_plot_diagnostics_writes_file(tmp_path):
     results = _make_fake_results()
     output_file = tmp_path / "diagnostics.png"
@@ -104,6 +106,7 @@ def test_plot_diagnostics_writes_file(tmp_path):
     assert output_file.stat().st_size > 0
 
 
+@pytest.mark.requirement("REQ-234")
 def test_summary_and_plots_preserve_all_result_arrays(tmp_path):
     from matplotlib import pyplot as plt
 
@@ -119,6 +122,7 @@ def test_summary_and_plots_preserve_all_result_arrays(tmp_path):
         plt.close("all")
 
 
+@pytest.mark.requirement("REQ-259")
 def test_plot_diagnostics_orders_append_results_by_negative_log_x(monkeypatch):
     from matplotlib import pyplot as plt
 
@@ -189,6 +193,7 @@ def test_plot_diagnostics_orders_append_results_by_negative_log_x(monkeypatch):
         plt.close(figure)
 
 
+@pytest.mark.requirement("REQ-133")
 def test_plot_cornerplot_writes_file(tmp_path):
     results = _make_fake_results()
     output_file = tmp_path / "cornerplot.png"
@@ -199,6 +204,7 @@ def test_plot_cornerplot_writes_file(tmp_path):
     assert output_file.stat().st_size > 0
 
 
+@pytest.mark.requirement("REQ-259")
 def test_plot_cornerplot_uses_authoritative_map_and_supremum(monkeypatch):
     from matplotlib import pyplot as plt
 
@@ -225,6 +231,7 @@ def test_plot_cornerplot_uses_authoritative_map_and_supremum(monkeypatch):
         plt.close(figure)
 
 
+@pytest.mark.requirement("REQ-259")
 def test_summary_does_not_compare_incommensurate_phantom_statistics():
     results = dataclasses.replace(
         _make_fake_results(),
@@ -242,6 +249,7 @@ def test_summary_does_not_compare_incommensurate_phantom_statistics():
     assert "with phantom" not in summary
 
 
+@pytest.mark.requirement("REQ-259")
 def test_summary_decodes_the_only_hard_termination_reason():
     results = dataclasses.replace(
         _make_fake_results(),
@@ -254,6 +262,7 @@ def test_summary_decodes_the_only_hard_termination_reason():
     assert "Reached max samples" in output.getvalue()
 
 
+@pytest.mark.requirement("REQ-133")
 def test_plot_evidence_compares_explicit_conditionings_and_exact_value(
         monkeypatch,
         tmp_path,
@@ -299,6 +308,7 @@ def test_plot_evidence_compares_explicit_conditionings_and_exact_value(
 
 
 
+@pytest.mark.requirement("REQ-260")
 def test_weighted_percentile_retains_dominant_boundary_sample_mass():
     samples = np.asarray([0.0, 10.0, 20.0])
     log_weights = np.log(np.asarray([0.8, 0.1, 0.1]))

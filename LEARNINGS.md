@@ -35,11 +35,12 @@ repeat mistakes specific to this project. Keep learnings compact.
 - Sample-buffer growth resumes an unfinished compiled depth epoch. Do not run
   a custom scientific goal at that physical boundary; initial capacity must
   not change the logical allocation round or stopping point.
-- GMM directions are immutable `State` data and entirely user staged. Fit from
-  every stored classic `(U, log L)` at a coherent Python boundary, calibrate
-  component mean likelihoods from those stored values, select by ellipsoid
-  volume trimmed above the parent contour, and never fit or probe likelihoods
-  inside a depth loop.
+- Freeze the observed peak and contour direction geometry before each constrained chain.
+  Hessian direction selection depends on position and needs the reverse angular density.
+  Differential donors must exclude the selected seed and satisfy its actual parent contour.
+  A fitted covariance must also exclude the seed. On a flat cube a pooled small-sample
+  fit biased one-step variance inward. Fit the direction factor on the opposite group
+  of row identities and keep the assignment fixed until the next e-fold.
 - A bounded recent-sample reservoir is appropriate only while one frozen
   thread schedule is active. Once that schedule drains, publish every newly
   stationary classic into the exact seed source before projecting the same

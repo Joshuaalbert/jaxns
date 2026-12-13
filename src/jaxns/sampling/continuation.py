@@ -19,10 +19,8 @@ from jaxns.sampling.protocol import (
 )
 from jaxns.sampling.slice import (
     _close_chart,
-    _draw_ellipsoidal_direction,
     _open_chart,
     _pick_point_in_interval,
-    _sample_direction,
     _shrink_interval,
     _slice_bounds,
     _slice_keys,
@@ -42,7 +40,6 @@ class SliceBatchState(PureDataclassPytree):
     chart_offset: UType | None  # [S, ...] periodic chart shift; otherwise None
     log_likelihood: FloatArray  # [S]
     directions: UType  # [S, T, ...] direction for each transition
-    direction_is_isotropic: BoolArray  # [S, T]
     left: FloatArray  # [S]
     right: FloatArray  # [S]
     t: FloatArray  # [S]
@@ -67,124 +64,31 @@ def _initialise_slice_chains(
     num_slices = sampler.num_slices
     num_phantom = sampler.num_phantom()
 
-    def draw_direction_stream(
-            key,
-            log_L_constraint,
-            seed_u,
-            direction_data,
-    ):
-        def draw_direction(direction_key):
-            if direction_data is None:
-                return (
-                    _sample_direction(direction_key, TreeField(seed_u)),
-                    jnp.asarray(True, mp_policy.bool_dtype),
-                )
-            return _draw_ellipsoidal_direction(
-                direction_key,
-                TreeField(seed_u),
-                log_L_constraint,
-                direction_data,
-            )
-
-        # Preserve the scalar sampler's random-key schedule exactly. Pool
-        # execution order must never change a logical chain's random stream.
+    def draw_direction_stream(key, seed_u, seed_id, contour):
+        # Match the scalar chain's existing keys. Isotropic directions depend
+        # only on shape, so they can be prepared before evaluating proposals.
         direction_key, sample_key = random.split(key, 2)
-        initial_direction, initial_is_isotropic = draw_direction(
-            direction_key
-        )
+        initial = sampler.slice_direction(direction_key, TreeField(seed_u), request.directions, seed_id, contour).tree
         sample_key, initial_key = random.split(sample_key, 2)
         later_keys = random.split(sample_key, num_slices - 1)
-        transition_keys = jnp.concatenate(
-            [initial_key[None], later_keys],
-            axis=0,
+        transition_keys = jnp.concatenate([initial_key[None], later_keys])
+
+        def next_direction(unused, transition_key):
+            after_key = _slice_keys(transition_key, sampler._periodic)[-1]
+            return None, sampler.slice_direction(after_key, TreeField(seed_u), request.directions, seed_id, contour).tree
+
+        # Scanning keeps scalar floating-point reduction order on difficult
+        # contours. Batching over transitions could change the accepted chord.
+        _, later = jax.lax.scan(next_direction, None, transition_keys[:-1])
+        directions = jax.tree.map(
+            lambda first, rest: jnp.concatenate([first[None], rest]),
+            initial, later,
         )
+        return directions, transition_keys
 
-        # Direction proposals depend on the fixed parent contour and unit-cube
-        # structure, not on accepted chain coordinates. Hoisting this stream
-        # avoids evaluating both direction branches inside a vmapped condition
-        # for every rejected proposal, while preserving the scalar direction
-        # law and the requirement that every transition uses the same law.
-        # The compile, memory, and execution trade-off is recorded in
-        # benchmarks/issue_244/REPORT.md.
-        if num_slices == 1:
-            directions = jax.tree.map(
-                lambda value: value[None],
-                initial_direction.tree,
-            )
-            directions_are_isotropic = initial_is_isotropic[None]
-        else:
-            def draw_later_direction(transition_key):
-                _, _, _, _, after_key = _slice_keys(
-                    transition_key,
-                    sampler._periodic,
-                )
-                return draw_direction(after_key)
-
-            # The scalar reference draws one direction per scan step. Keep
-            # that transition ordering so XLA performs the same matrix-vector
-            # reductions for ellipsoidal directions; batching the transition
-            # axis itself can change floating-point reduction order enough to
-            # send a difficult chain down a different slice path.
-            def scan_direction(unused, transition_key):
-                return unused, draw_later_direction(transition_key)
-
-            _, (
-                later_directions,
-                later_is_isotropic,
-            ) = jax.lax.scan(
-                scan_direction,
-                None,
-                transition_keys[:-1],
-            )
-            directions = jax.tree.map(
-                lambda initial, later: jnp.concatenate(
-                    [initial[None], later],
-                    axis=0,
-                ),
-                initial_direction.tree,
-                later_directions.tree,
-            )
-            directions_are_isotropic = jnp.concatenate(
-                [initial_is_isotropic[None], later_is_isotropic],
-                axis=0,
-            )
-
-        # Per-chain shapes are [T, ...], [T], and [T, 2], respectively.
-        return directions, directions_are_isotropic, transition_keys
-
-    def draw_direction_streams(direction_data):
-        return jax.vmap(
-            lambda key, constraint, seed_u: draw_direction_stream(
-                key,
-                constraint,
-                seed_u,
-                direction_data,
-            )
-        )(
-            request.keys,
-            request.log_L_constraints,
-            request.seed_points.U0,
-        )
-
-    sampler_data = request.sampler_data
-    if sampler_data is None:
-        # [S, T, ...], [S, T], [S, T, 2]
-        directions, directions_are_isotropic, transition_keys = (
-            draw_direction_streams(None)
-        )
-    else:
-        # Enabled is shared by the whole request. Keep this condition outside
-        # both lane batching and transition scans so a retained disabled fit
-        # runs the exact plain-isotropic key stream without evaluating any GMM
-        # selection or matrix operations. XLA still compiles both branches,
-        # because users may toggle the same state without discarding its fit.
-        # Outputs are [S, T, ...], [S, T], and [S, T, 2], respectively.
-        directions, directions_are_isotropic, transition_keys = jax.lax.cond(
-            sampler_data.enabled,
-            lambda unused: draw_direction_streams(sampler_data),
-            lambda unused: draw_direction_streams(None),
-            operand=None,
-        )
+    directions, transition_keys = jax.vmap(draw_direction_stream)(
+        request.keys, request.seed_points.U0, request.seed_id_array(), request.log_L_constraints,
+    )
 
     def initialise_one(
             valid,
@@ -192,7 +96,6 @@ def _initialise_slice_chains(
             seed_u,
             seed_log_likelihood,
             chain_directions,
-            chain_directions_are_isotropic,
             chain_transition_keys,
     ):
 
@@ -248,7 +151,6 @@ def _initialise_slice_chains(
                 log_L_constraint.dtype,
             ),
             directions=chain_directions,
-            direction_is_isotropic=chain_directions_are_isotropic,
             left=left,
             right=right,
             t=t,
@@ -279,7 +181,6 @@ def _initialise_slice_chains(
         request.seed_points.U0,
         request.seed_points.log_L0,
         directions,
-        directions_are_isotropic,
         transition_keys,
     )
 
@@ -562,30 +463,9 @@ def _continue_slice_chains(
         log_L=state.phantom_log_likelihoods,
         valid_mask=request.valid & (num_phantom > 0),
     )
-    if request.sampler_data is None:
-        num_directions = jnp.zeros(
-            (num_chains,),
-            mp_policy.count_dtype,
-        )
-        num_isotropic = jnp.zeros(
-            (num_chains,),
-            mp_policy.count_dtype,
-        )
-    else:
-        num_directions = jnp.full(
-            (num_chains,),
-            num_slices,
-            mp_policy.count_dtype,
-        )
-        num_isotropic = jnp.sum(
-            state.direction_is_isotropic.astype(mp_policy.count_dtype),
-            axis=1,
-        )
     return ConstrainedSampleBatch(
         U_samples=state.anchor,
         log_likelihoods=state.log_likelihood,
         num_likelihood_evaluations=state.num_likelihood_evaluations,
         phantom_samples=phantom_samples,
-        num_directions=num_directions,
-        num_isotropic=num_isotropic,
     )
