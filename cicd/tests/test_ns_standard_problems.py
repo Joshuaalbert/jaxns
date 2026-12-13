@@ -11,7 +11,11 @@ from jax.scipy.special import logsumexp
 from tensorflow_probability.substrates import jax as tfp
 
 from cicd.tests.stiff_ridge import REFERENCE_LOG_Z, build_ridge_model
-from jaxns.constrained_sampler import AbstractSampler, ReflectionSampler
+from jaxns.constrained_sampler import (
+    AbstractSampler,
+    ReflectionSampler,
+    UniDimSliceSampler,
+)
 from jaxns.core import NestedSampler
 from jaxns.diagnostics.reference import bruteforce_evidence
 from jaxns.model import Model
@@ -504,7 +508,13 @@ STANDARD_PROBLEM_CASES = [
         # Resolve the conditional moments before applying the two-SD gate.
         evidence_draws=4096,
     ),
-    StandardProblemCase('basic_mvn', _basic_mvn_model_case),
+    # This eight-dimensional Gaussian has prior correlation 0.99. Comparing
+    # 5D and 10D slices on eight independent trees improved conditioned RMSE
+    # from 0.200 to 0.129 nats, with classic RMSE also improving (#315).
+    StandardProblemCase(
+        'basic_mvn', _basic_mvn_model_case,
+        sampler=UniDimSliceSampler(num_slices=80),
+    ),
     StandardProblemCase('spike_slab', _spike_slab_model_case),
     StandardProblemCase('spike_slab10', _spike_slab10_model_case),
     StandardProblemCase('weak_curved_mvn8', _weak_curved_mvn8_model_case),
