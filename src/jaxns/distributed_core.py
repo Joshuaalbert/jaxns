@@ -397,7 +397,7 @@ def _prepare_task(
         ),
     )
     request = ConstrainedSampleRequest(
-        directions=sampler.direction_context(state.covariance_data, state.log_L_supremum),
+        directions=state.direction_context(sampler),
         seed_ids=work.seed_idx,
         keys=jax.random.split(sample_key, dispatch_width),
         valid=work.valid,
@@ -820,6 +820,7 @@ class DistributedNestedSampler:
         state = dataclasses.replace(
             state,
             covariance_data=config.sampler.initialise_covariance(config.dimension),
+            reflection_tuning=config.sampler.initialise_reflection(config.dimension),
             random_key=run_key,
             goal_key=run_key,
             depth_reached=jnp.asarray(True, mp_policy.bool_dtype),

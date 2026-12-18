@@ -43,6 +43,7 @@ from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
 )
+from jaxns.sampling.reflection import update_reflection_tuning
 from jaxns.shrinkage.classic import classic_dirichlet_concentrations
 from jaxns.state import State
 from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey
@@ -2307,7 +2308,7 @@ def _sample_work_batch(
     # so both execution modes use exactly the same continuation law.
     request = ConstrainedSampleRequest(
         keys=keys,
-        directions=sampler.direction_context(state.covariance_data, state.log_L_supremum),
+        directions=state.direction_context(sampler),
         seed_ids=work.seed_idx,
         valid=work.valid,
         log_L_constraints=work.log_L_constraint,
@@ -2381,6 +2382,9 @@ def _accept_work_batch(
             )
         ),
         samples=appended,
+        reflection_tuning=update_reflection_tuning(
+            state.reflection_tuning, batch.reflection_stats, work.valid & (work.parent_idx >= 0)
+        ),
         num_samples=(
             state.num_samples
             + work.num_valid.astype(state.num_samples.dtype)

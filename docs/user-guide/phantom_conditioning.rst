@@ -24,7 +24,8 @@ Interpreting the two uncertainties
 
 Each Monte Carlo ``log_Z_uncert`` measures the spread of evidence draws under
 its shrinkage model for the observed tree. Across 60 independent runs on the 18D
-stiff ridge, using all 17 reflection phantoms per replacement reduced the
+stiff ridge with fixed isotropic chords and online tuning disabled, using
+all 17 reflection phantoms per replacement reduced the
 observed log-evidence RMSE from 0.658 to 0.605 nats. The paired 95% interval
 for the change spanned zero. The mean quoted uncertainty fell much more,
 from 0.456 to 0.239 nats. Classic two-sigma intervals covered the known
@@ -33,7 +34,8 @@ The conditioned estimates varied by 0.607 nats (SD) across runs, exceeding
 both average quoted uncertainties.
 `Ridge comparison and per-run results <https://github.com/Joshuaalbert/jaxns/blob/93273d0/benchmarks/issue_312/reflection_defaults.md#does-conditioning-reduce-log-evidence-rmse-at-18-cycles>`_.
 
-With two coordinate sweeps on the same ridge, a separate 30-tree study gave
+With two coordinate sweeps and online tuning disabled on the same ridge,
+a separate 30-tree study gave
 classic and conditioned RMSEs of 0.371 and 0.280 nats. The two-sigma
 intervals covered on 30/30 and 26/30 trees respectively. These runs
 conditioned on 18 of 35 saved endpoints per chain. The sampler settings and

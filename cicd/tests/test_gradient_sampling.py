@@ -31,8 +31,9 @@ from jaxns.sampling.protocol import ConstrainedSampleRequest
 from jaxns.sampling.slice import _new_proposal
 
 
-@pytest.mark.requirement("REQ-074", "REQ-105")
-def test_reflection_retraces_faces_seams_and_zero_gradients():
+@pytest.mark.requirement("REQ-074", "REQ-105", "REQ-262")
+@pytest.mark.parametrize("scale", [None, jnp.array([0.35, 1.5, 0.9])])
+def test_reflection_retraces_faces_seams_and_zero_gradients(scale):
     x = jnp.array([0.91, 0.08, 0.31])
     v = jnp.array([1.51, -2.72, 0.6])
     step = jnp.array(0.79)
@@ -42,8 +43,8 @@ def test_reflection_retraces_faces_seams_and_zero_gradients():
         lambda u: jnp.array([u[0], jnp.cos(2 * jnp.pi * u[1]), -0.2]),
         lambda u: jnp.full_like(u, jnp.nan),
     ):
-        y, w = midpoint_trajectory(x, v, step, 7, grad, modes)
-        recovered, backwards = midpoint_trajectory(y, -w, step, 7, grad, modes)
+        y, w = midpoint_trajectory(x, v, step, 7, grad, modes, velocity_scale=scale)
+        recovered, backwards = midpoint_trajectory(y, -w, step, 7, grad, modes, velocity_scale=scale)
         np.testing.assert_allclose(recovered, x, atol=1e-10)
         np.testing.assert_allclose(backwards, -v, atol=1e-10)
         np.testing.assert_allclose(np.linalg.norm(w), np.linalg.norm(v), rtol=1e-12)
@@ -70,7 +71,7 @@ def test_hessian_angular_density_matches_dense_precision_and_flat_fallback():
         ReflectionSampler(num_cycles=4, num_bounces=4, step_size=0.04, num_phantom_samples=3),
         ReflectionSampler(
             num_cycles=4, num_bounces=4, step_size=0.04,
-            num_phantom_samples=3, coordinate_slices=True,
+            num_phantom_samples=3, coordinate_slices=False,
         ),
     ],
 )
@@ -115,7 +116,7 @@ def test_coordinate_chords_update_each_cube_axis_once_per_sweep():
     dimension = 4
     sampler = ReflectionSampler(
         num_cycles=4, slices_per_cycle=2, num_bounces=1,
-        step_size=1e-30, num_phantom_samples=3, coordinate_slices=True,
+        step_size=1e-30, num_phantom_samples=3,
     )
     with pytest.raises(TypeError, match="coordinate_slices must be a bool"):
         dataclasses.replace(sampler, coordinate_slices=1)

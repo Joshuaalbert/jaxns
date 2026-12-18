@@ -90,43 +90,88 @@ Midpoint reflections
 
    kernel = ReflectionSampler(
        num_cycles=18, slices_per_cycle=1, num_bounces=10, step_size=0.003,
+       coordinate_slices=True, adapt_step_size=True, adapt_velocity=True,
    )
    runner = NestedSampler(model=model, sampler=kernel, collect_phantom_samples=False)
 
-Each cycle takes an ordinary chord, draws a fresh Gaussian velocity and runs
-a fixed number of half-drift, midpoint-gradient reflection, half-drift steps.
-The step size is jittered independently by up to 20 percent for the whole
-path. Cube faces reflect the corresponding velocity component and periodic
-coordinates wrap. The strict true likelihood at the endpoint determines
-acceptance. Rejections retain the post-slice point. With phantom collection
-enabled, the runner keeps each cycle endpoint preceding the final classic.
+These are the defaults when you choose ``ReflectionSampler``. The default
+runner still uses ``UniDimSliceSampler``. Reflections require a differentiable
+log likelihood. Each cycle draws an ordinary slice along a cube axis, then
+draws a fresh Gaussian velocity and takes ten midpoint steps. Each step
+drifts for half a step, reflects the velocity about the likelihood gradient
+and drifts again. Cube faces reflect the corresponding velocity component
+and periodic coordinates wrap. A trajectory whose endpoint misses the strict
+likelihood constraint leaves the chain at its post-slice position.
 
-The default 18 cycles use 180 gradient evaluations and 18 endpoint evaluations
-per replacement, plus the likelihood calls for 18 ordinary chords. With
-phantom collection enabled, each replacement chain stores 17 intermediate
-endpoints. Set ``num_cycles=9`` to reproduce the original reflection budget.
+Each random sweep visits every cube axis once. With one slice per cycle,
+18 cycles give one full sweep in 18 dimensions. Use ``num_cycles=36`` for
+two sweeps on the stiff ridge. For a dense random direction on each ordinary
+chord, set ``coordinate_slices=False``. The reflection part always draws
+dense velocities.
 
-For models with stiff and flat axes, ``coordinate_slices=True`` takes the
-ordinary chords along cube axes in random order. Every sweep visits each
-axis once. The dense midpoint velocities can still follow oblique directions.
-With one chord per cycle, a full sweep takes as many cycles as cube dimensions.
-On the 18D ridge, ``ReflectionSampler(num_cycles=36, coordinate_slices=True)``
-takes two sweeps. On 30 fresh runs at 150 roots and uniform allocation, the
-classic Monte Carlo interval covered the known evidence on 30 runs and the
-conditioned interval on 26. Their RMSEs were 0.371 and 0.280 nats. The
-conditioned result uses the first 18 of 35 saved endpoints per chain.
+At the default budget each replacement costs 180 gradient evaluations,
+18 endpoint evaluations and the likelihood calls for 18 ordinary chords.
+With phantom collection enabled the runner retains 17 intermediate cycle
+endpoints. Learning uses the same evaluations with either collection policy.
+See :doc:`phantom_conditioning` for guidance on evidence uncertainties.
 
-On the same ridge using the default isotropic chords, 150 roots and phantoms
-off, both classic two-sigma evidence intervals covered the truth on 29 of 30
-fresh seeds at 18 cycles and on 20 of the same 30 seeds at nine cycles.
-Classic evidence RMSE fell from 0.888 to 0.512 nats, and mean logical work rose
-from 1.45 to 2.91 million model calls. The median ridge-coordinate width was
-0.200 and the two inert widths were 0.240 and 0.224, compared with 0.289 for all
-three in the exact posterior. At 36 cycles classic RMSE was 0.406 nats at
-5.68 million calls. On seed 42 with 18 isotropic cycles the classic estimates passed,
-while the phantom-conditioned estimate missed the truth by 2.23 quoted SD.
-For guidance on retaining these endpoints and reporting evidence uncertainties,
-see :doc:`phantom_conditioning`.
+How online tuning works
+^^^^^^^^^^^^^^^^^^^^^^^
+
+The runner freezes settings before dispatch. At the end of a batch that
+brings the total to at least 150 completed replacement chains it updates the
+settings, then starts a fresh window. Prior draws, padding and results
+dispatched under an earlier setting cannot influence that update. A late
+worker's valid sample still enters the tree.
+
+* **Step size.** The central time per midpoint step, ``h``, starts at
+  ``step_size``. Each cycle chooses one of ``h / 1.6``, ``h`` and ``1.6 * h``
+  with equal probability. It then applies the usual independent uniform
+  jitter of up to 20 percent for that path. The score uses the squared
+  displacement from the end of the ordinary slice to the retained endpoint.
+  A rejection scores zero. For each candidate, divide each axis's mean
+  squared displacement by twice its seed variance and take the harmonic
+  mean over axes. This gives more weight to slow axes. Divide by the
+  candidate's mean model calls per cycle, counting each gradient once.
+  After at least 16 cycles per candidate, move halfway toward the winner
+  in log step size. With the default initial value, the central step stays
+  between ``0.0001`` and ``0.12``.
+* **Velocity.** The target scale for each axis is its seed standard
+  deviation divided by the median across axes, clipped to the range
+  1/8 to 8. Periodic coordinates use distances on a circle. Starting at
+  one, each scale moves 10 percent toward its target in log space per
+  window. For diagonal scale matrix ``D`` and standard normal velocity
+  ``v``, the cube drifts along ``D v`` and reflects ``v`` about the scaled
+  gradient ``D grad(log L)``. Both halves of each path use the same scales.
+
+Inspect the current settings on a completed run or a checkpoint.
+
+.. code-block:: python
+
+   tuning = state.reflection_tuning
+   if tuning is not None:
+       print(tuning.settings.step_size, tuning.settings.velocity_scale)
+       print(tuning.settings.generation, tuning.num_chains)
+
+``generation`` counts updates and ``num_chains`` counts replacements in
+the unfinished window. A compatible resume carries both the settings and
+that window into the next depth, even when allocation revisits a lower
+likelihood threshold. The runner keeps one set of settings for the run.
+Direct calls without a run context use the initial step and unit scales.
+
+Set ``adapt_velocity=False`` to keep unit scales while learning the step.
+Set ``adapt_step_size=False`` to retain the initial step with its usual
+jitter. With both disabled, ``state.reflection_tuning`` is ``None``.
+To reproduce the earlier isotropic reflection configuration, also set
+``coordinate_slices=False``.
+
+Each fixed choice of scales yields a reversible midpoint move. Feedback
+from earlier replacements can still affect later seeds and evidence
+estimates. For evidence-sensitive work, compare independent runs with
+and without tuning and check mode weights when possible. The
+`bias study <https://github.com/Joshuaalbert/jaxns/tree/develop/benchmarks/issue_317>`_
+compares fixed settings, online tuning and replay of independently learned
+settings on six problems.
 
 Migration from fitted GMM directions
 ------------------------------------

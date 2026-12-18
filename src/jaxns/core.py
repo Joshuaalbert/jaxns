@@ -208,6 +208,7 @@ class NestedSampler(PureDataclassPytree):
         return dataclasses.replace(
             state,
             covariance_data=config.sampler.initialise_covariance(config.dimension),
+            reflection_tuning=config.sampler.initialise_reflection(config.dimension),
             random_key=run_key,
             goal_key=run_key,
             # Initialisation is a Python goal boundary. Marking it this way
