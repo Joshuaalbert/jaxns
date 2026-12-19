@@ -24,7 +24,8 @@ Interpreting the two uncertainties
 
 Each Monte Carlo ``log_Z_uncert`` measures the spread of evidence draws under
 its shrinkage model for the observed tree. Across 60 independent runs on the 18D
-stiff ridge, using all 17 reflection phantoms per replacement reduced the
+stiff ridge with fixed isotropic chords and online tuning disabled, using
+all 17 reflection phantoms per replacement reduced the
 observed log-evidence RMSE from 0.658 to 0.605 nats. The paired 95% interval
 for the change spanned zero. The mean quoted uncertainty fell much more,
 from 0.456 to 0.239 nats. Classic two-sigma intervals covered the known
@@ -33,7 +34,8 @@ The conditioned estimates varied by 0.607 nats (SD) across runs, exceeding
 both average quoted uncertainties.
 `Ridge comparison and per-run results <https://github.com/Joshuaalbert/jaxns/blob/93273d0/benchmarks/issue_312/reflection_defaults.md#does-conditioning-reduce-log-evidence-rmse-at-18-cycles>`_.
 
-With two coordinate sweeps on the same ridge, a separate 30-tree study gave
+With two coordinate sweeps and online tuning disabled on the same ridge,
+a separate 30-tree study gave
 classic and conditioned RMSEs of 0.371 and 0.280 nats. The two-sigma
 intervals covered on 30/30 and 26/30 trees respectively. These runs
 conditioned on 18 of 35 saved endpoints per chain. The sampler settings and
@@ -67,14 +69,18 @@ Enable collection when constructing the runner.
 The final state of each chain is the classic replacement. With collection
 enabled, ``UniDimSliceSampler`` retains the preceding ``num_slices - 1``
 states. ``ReflectionSampler`` retains the preceding ``num_cycles - 1``
-cycle endpoints. Prior draws have no intermediate states. State and checkpoint
+cycle endpoints. The default cycle count is ``max(18, D)`` for D scalar
+unit-cube coordinates. Prior draws have no intermediate states. State and checkpoint
 memory increase in proportion to the retained count.
 
-The runner owns collection even when an explicit ``UniDimSliceSampler`` is
-supplied. It requests either all intermediate states or zero, according to
+The runner owns collection even when an explicit sampler is supplied.
+It requests either all intermediate states or zero, according to
 ``collect_phantom_samples``. For direct low-level calls, the sampler accepts
 ``num_phantom_samples`` and validates that it lies between zero and
-``num_slices - 1``. A shorter evidence-time prefix remains an independent choice.
+``num_slices - 1`` or ``num_cycles - 1``, respectively. Direct reflection
+calls infer D from the seed. Specify ``num_cycles`` to query
+``max_num_phantom()`` before a seed is available. A shorter evidence-time
+prefix remains an independent choice.
 
 Continuation requires the saved phantom width to match this policy. Older runs
 that retained only a shorter prefix remain readable for analysis, but should be

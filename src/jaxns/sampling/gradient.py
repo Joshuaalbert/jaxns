@@ -129,12 +129,20 @@ def midpoint_trajectory(
     num_bounces: int,
     gradient: Callable[[jax.Array], jax.Array],
     periodic: tuple[bool, ...] = (),
+    *,
+    velocity_scale: jax.Array | None = None,
 ) -> tuple[jax.Array, jax.Array]:
     """Compose fixed half drifts and norm-preserving midpoint reflections."""
+    if velocity_scale is not None:
+        step = step * velocity_scale
 
     def bounce(_, carry):
         x, v = cube_drift(*carry, 0.5 * step, periodic)
         g = gradient(x)
+        if velocity_scale is not None:
+            # Drift is D v in cube space. Reflect the standard normal v
+            # about D grad(log L) in velocity space, preserving its norm.
+            g = g * velocity_scale
         magnitude = jnp.max(jnp.abs(g))
         # Flat and undefined gradients deterministically leave v alone. This
         # choice depends only on the midpoint and is identical in reverse.

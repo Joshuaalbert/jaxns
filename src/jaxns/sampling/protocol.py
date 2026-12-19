@@ -9,6 +9,7 @@ from jax import numpy as jnp
 from jaxns.pytree import PureDataclassPytree
 from jaxns.samples import PhantomSamples, SeedPoint
 from jaxns.sampling.covariance import DirectionContext
+from jaxns.sampling.reflection import ReflectionStats
 from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey, UType
 
 
@@ -40,6 +41,7 @@ class ConstrainedSampleBatch(PureDataclassPytree):
     log_likelihoods: FloatArray  # [S]
     num_likelihood_evaluations: IntArray  # [S]
     phantom_samples: PhantomSamples  # [S, P, ...]
+    reflection_stats: ReflectionStats | None = None
 
 
 ConstrainedSampleBatch.register_pytree()

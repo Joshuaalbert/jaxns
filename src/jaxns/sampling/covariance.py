@@ -1,4 +1,4 @@
-"""Frozen direction geometry for contour-whitened and differential slices."""
+"""Frozen sampling geometry and contour covariance for slice directions."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from jax.flatten_util import ravel_pytree
 from jaxns.mixed_precision import mp_policy
 from jaxns.pytree import PureDataclassPytree, TreeField
 from jaxns.samples import Samples
+from jaxns.sampling.reflection import ReflectionSettings
 from jaxns.types import FloatArray, IntArray
 
 
@@ -27,6 +28,7 @@ class DirectionContext(PureDataclassPytree):
     peak: FloatArray | None = None  # [] observed before dispatch
     crossfit_cholesky: FloatArray | None = None  # [2,D,D] indexed by seed group
     fit_key: jax.Array | None = None  # [2] legacy key or [] typed key for the frozen partition
+    reflection: ReflectionSettings | None = None
 
     def cholesky_for_seed(self, seed_id: IntArray) -> FloatArray | None:
         if self.crossfit_cholesky is None:

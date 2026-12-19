@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from cicd.tests.distributed_support import make_toy_model
+from cicd.tests.stiff_ridge import DIMENSION
 from cicd.tests.test_constrained_sampler import _request
 from cicd.tests.test_distributed_runtime import _write_config
 from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
@@ -153,7 +154,7 @@ def test_standard_ridge_coverage_records_independent_trees():
         ]
         assert sorted(seeds) == list(range(100, 130))
     (standard,) = [r for r in study if r["phase"] == "standard"]
-    sampler = ReflectionSampler()
+    sampler = ReflectionSampler()._resolve_dimension(DIMENSION)
     assert int(standard["seed"]) == 42
     assert int(standard["num_cycles"]) == sampler.num_cycles
     assert int(standard["num_bounces"]) == sampler.num_bounces
