@@ -86,13 +86,16 @@ def posterior_error(name: str, result: NestedSamplerResults, n: int) -> float:
 
 def run(name: str, start: int, count: int, output: Path, separate: bool = False) -> None:
     model, reference = problem(name)
+    # Pin the historical comparison independently of the sampler defaults.
     policies = {
-        "fixed": ReflectionSampler(adapt_step_size=False, adapt_velocity=False),
-        "online": ReflectionSampler(),
+        "fixed": ReflectionSampler(num_cycles=18, adapt_step_size=False, adapt_velocity=False),
+        "online": ReflectionSampler(num_cycles=18, adapt_velocity=True),
     }
     if separate:
-        policies["step"] = ReflectionSampler(adapt_velocity=False)
-        policies["velocity"] = ReflectionSampler(adapt_step_size=False)
+        policies["step"] = ReflectionSampler(num_cycles=18, adapt_velocity=False)
+        policies["velocity"] = ReflectionSampler(
+            num_cycles=18, adapt_step_size=False, adapt_velocity=True,
+        )
     runners = {
         arm: NestedSampler(
             model=model,

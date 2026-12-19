@@ -20,7 +20,8 @@ def run(name: str, start: int, count: int, output: Path) -> None:
     model, reference = problem(name)
     runner = NestedSampler(
         model=model, root_allocation_degree=150, allocation_target="uniform",
-        collect_phantom_samples=False, initial_capacity=13500, sampler=ReflectionSampler(),
+        collect_phantom_samples=False, initial_capacity=13500,
+        sampler=ReflectionSampler(num_cycles=18, adapt_velocity=True),
     )
     schedule = []
     recording = True

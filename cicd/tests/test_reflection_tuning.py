@@ -23,15 +23,48 @@ from jaxns.sampling.reflection import (
 
 
 @pytest.mark.requirement("REQ-105", "REQ-262")
-def test_reflection_controls_default_on_and_require_bools():
+def test_reflection_defaults_and_control_validation():
     sampler = ReflectionSampler()
-    assert sampler.coordinate_slices and sampler.adapt_step_size and sampler.adapt_velocity
+    assert sampler.num_cycles is None
+    assert sampler.coordinate_slices and sampler.adapt_step_size and not sampler.adapt_velocity
+    assert (sampler.slices_per_cycle, sampler.num_bounces, sampler.step_size) == (1, 10, 0.003)
+    with pytest.raises(ValueError, match="cube dimension"):
+        sampler.max_num_phantom()
+    with pytest.raises(ValueError, match="num_cycles"):
+        ReflectionSampler(num_cycles=0)
+    with pytest.raises(ValueError, match="final cycle"):
+        ReflectionSampler(num_cycles=4, num_phantom_samples=4)
     with pytest.raises(TypeError, match="adapt_step_size"):
         ReflectionSampler(adapt_step_size=1)
     with pytest.raises(TypeError, match="adapt_velocity"):
         ReflectionSampler(adapt_velocity=1)
-    fixed = dataclasses.replace(sampler, adapt_step_size=False, adapt_velocity=False)
+    fixed = dataclasses.replace(sampler, adapt_step_size=False)
     assert fixed.initialise_reflection(3) is None
+
+
+@pytest.mark.requirement("REQ-009", "REQ-105", "REQ-109", "REQ-165")
+def test_direct_default_reflections_visit_all_flattened_coordinates():
+    class Flat:
+        def log_likelihood(self, u, args=(), params=None):
+            return 0.0 * u["vector"].sum() + 0.0 * u["scalar"]
+
+    # The model has two leaves and 64 scalar coordinates. Negligible drift
+    # isolates the axis chosen by each ordinary slice in the recorded path.
+    seed = SeedPoint({"scalar": jnp.array(0.5), "vector": jnp.full(63, 0.5)}, jnp.array(0.0))
+    sampler = ReflectionSampler(num_phantom_samples=63, step_size=1e-30)
+    final, _, calls, history = jax.jit(
+        lambda key: sampler.get_sample(key, jnp.array(-1.0), seed, model=Flat())
+    )(jax.random.PRNGKey(317))
+    assert history.log_L.shape == (63,)
+    assert int(calls) == 64 * (1 + 10 + 1)
+    for name in seed.U0:
+        path = jnp.concatenate((seed.U0[name][None], history.U_samples[name], final[name][None]))
+        np.testing.assert_array_equal(jnp.sum(jnp.diff(path, axis=0) != 0, axis=0), 1)
+    with pytest.raises(ValueError, match="final cycle"):
+        sampler.get_sample(
+            jax.random.PRNGKey(317), jnp.array(-1.0),
+            SeedPoint(jnp.ones(2), jnp.array(0.0)), model=TwoDimensionalModel(),
+        )
 
 
 @pytest.mark.requirement("REQ-262")
@@ -69,7 +102,7 @@ def test_window_scores_slow_axes_per_call_and_excludes_stale_lanes(adapt_step, a
 @pytest.mark.requirement("REQ-074", "REQ-262")
 def test_velocity_and_displacement_are_continuous_across_periodic_seam():
     periodic = (True, False)
-    sampler = ReflectionSampler(adapt_step_size=False)._with_periodic(periodic)
+    sampler = ReflectionSampler(adapt_step_size=False, adapt_velocity=True)._with_periodic(periodic)
     tuning = sampler.initialise_reflection(2)
     seed = jnp.tile(jnp.array([[0.99, 0.4], [0.01, 0.6]]), (75, 1))
     stats = dataclasses.replace(ReflectionStats.empty(tuning.settings, 150), seed=seed)

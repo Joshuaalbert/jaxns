@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from tensorflow_probability.substrates import jax as tfp
 
+from jaxns.constrained_sampler import ReflectionSampler
 from jaxns.core import NestedSampler
 from jaxns.depth_condition import DepthCondition
 from jaxns.distributed_core import DistributedNestedSampler
@@ -86,6 +87,35 @@ def test_runner_reuse_resolves_dimensions_from_each_runs_inputs():
         assert runner.root_allocation_degree is None
         assert runner.sampler is None
         runner = pickle.loads(pickle.dumps(runner))
+
+
+@pytest.mark.requirement("REQ-009", "REQ-105", "REQ-148", "REQ-154", "REQ-262")
+@pytest.mark.parametrize("collect", [False, True])
+@pytest.mark.parametrize("requested", [None, 7])
+def test_reflection_count_resolves_before_phantom_storage(collect, requested):
+    model = Model(prior_model=_prior_model)
+    # A direct call could retain 63 intermediates in 64D. The runner owns
+    # retention even when it reuses this sampler on a smaller cube.
+    prefix = 63 if requested is None else 3
+    sampler = ReflectionSampler(num_cycles=requested, num_phantom_samples=prefix)
+    runners = (
+        NestedSampler(model=model, sampler=sampler, collect_phantom_samples=collect),
+        DistributedNestedSampler(
+            model=model, sampler=sampler, collect_phantom_samples=collect, coordinator_port=5555,
+        ),
+    )
+    for dimension in (2, 18, 64, 2):
+        args = (jnp.full((dimension - 1,), 0.3),)
+        params = model.init_params(jax.random.PRNGKey(dimension), args=args)
+        cycles = max(18, dimension) if requested is None else requested
+        for runner in runners:
+            config = runner._resolve_config(model, args, params)
+            assert config.dimension == dimension
+            assert config.sampler.num_cycles == cycles
+            assert config.num_phantom_samples == (cycles - 1 if collect else 0)
+            assert config.sampler.num_phantom() == config.num_phantom_samples
+            assert runner.sampler.num_cycles == requested
+            assert runner.sampler.num_phantom() == prefix
 
 
 @pytest.mark.requirement("REQ-147", "REQ-153")

@@ -299,9 +299,11 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-105** The reflection sampler alternates ordinary slices with reversible midpoint paths,
   checking strict support at the endpoint and retaining rejected states. Coordinate chords are
   the default and visit each axis once per independent random sweep. Isotropic chords remain
-  available. Both use a fresh dense Gaussian velocity for each path.
-- **REQ-262** Reflection runs adapt the central step and diagonal velocity scales by default.
-  Each control can be disabled independently. Requests freeze the settings. Updates use only
+  available. Both use a fresh dense Gaussian velocity for each path. Unless explicitly set,
+  the cycle count is max(18, D) for D scalar cube coordinates. Resolve it for the active
+  model inputs before sizing phantom storage.
+- **REQ-262** Reflection runs adapt the central step by default. Diagonal velocity scaling
+  is opt-in. Requests freeze the independently selected settings. Updates use only
   completed, current-generation non-root chains, after at least 150 such replacements. Preserve
   partial windows and settings on compatible resume, independently of phantom retention. Use
   circular distances for periodic coordinates and scale drift and gradient consistently.

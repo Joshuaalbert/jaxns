@@ -69,14 +69,18 @@ Enable collection when constructing the runner.
 The final state of each chain is the classic replacement. With collection
 enabled, ``UniDimSliceSampler`` retains the preceding ``num_slices - 1``
 states. ``ReflectionSampler`` retains the preceding ``num_cycles - 1``
-cycle endpoints. Prior draws have no intermediate states. State and checkpoint
+cycle endpoints. The default cycle count is ``max(18, D)`` for D scalar
+unit-cube coordinates. Prior draws have no intermediate states. State and checkpoint
 memory increase in proportion to the retained count.
 
-The runner owns collection even when an explicit ``UniDimSliceSampler`` is
-supplied. It requests either all intermediate states or zero, according to
+The runner owns collection even when an explicit sampler is supplied.
+It requests either all intermediate states or zero, according to
 ``collect_phantom_samples``. For direct low-level calls, the sampler accepts
 ``num_phantom_samples`` and validates that it lies between zero and
-``num_slices - 1``. A shorter evidence-time prefix remains an independent choice.
+``num_slices - 1`` or ``num_cycles - 1``, respectively. Direct reflection
+calls infer D from the seed. Specify ``num_cycles`` to query
+``max_num_phantom()`` before a seed is available. A shorter evidence-time
+prefix remains an independent choice.
 
 Continuation requires the saved phantom width to match this policy. Older runs
 that retained only a shorter prefix remain readable for analysis, but should be

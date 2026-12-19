@@ -156,9 +156,11 @@ directions and midpoint reflections support differentiable models.
 ## Run nested sampling locally
 
 The runner accepts `sampler=UniDimSliceSampler(num_slices=90)` or
-`sampler=ReflectionSampler()`. The reflection sampler uses coordinate slices
-and learns the step size and diagonal velocity scales during a run.
-Set `adapt_step_size=False` and `adapt_velocity=False` for fixed settings.
+`sampler=ReflectionSampler()`. Reflections use `max(18, D)` cycles for
+`D` unit-cube coordinates, with one coordinate slice and ten midpoint steps
+per cycle. The runner learns the step size and keeps unit velocity scales.
+Set `adapt_velocity=True` to learn diagonal scales or `adapt_step_size=False`
+to keep the initial central step.
 Exact-Hessian directions are opt-in through
 `UniDimSliceSampler(num_slices=90, use_exact_hessian=True)`. The sampler
 settings and derivative costs are described in the

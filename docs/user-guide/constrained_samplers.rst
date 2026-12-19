@@ -88,14 +88,10 @@ Midpoint reflections
 
 .. code-block:: python
 
-   kernel = ReflectionSampler(
-       num_cycles=18, slices_per_cycle=1, num_bounces=10, step_size=0.003,
-       coordinate_slices=True, adapt_step_size=True, adapt_velocity=True,
-   )
+   kernel = ReflectionSampler()
    runner = NestedSampler(model=model, sampler=kernel, collect_phantom_samples=False)
 
-These are the defaults when you choose ``ReflectionSampler``. The default
-runner still uses ``UniDimSliceSampler``. Reflections require a differentiable
+The default runner uses ``UniDimSliceSampler``. Reflections require a differentiable
 log likelihood. Each cycle draws an ordinary slice along a cube axis, then
 draws a fresh Gaussian velocity and takes ten midpoint steps. Each step
 drifts for half a step, reflects the velocity about the likelihood gradient
@@ -103,16 +99,20 @@ and drifts again. Cube faces reflect the corresponding velocity component
 and periodic coordinates wrap. A trajectory whose endpoint misses the strict
 likelihood constraint leaves the chain at its post-slice position.
 
-Each random sweep visits every cube axis once. With one slice per cycle,
-18 cycles give one full sweep in 18 dimensions. Use ``num_cycles=36`` for
-two sweeps on the stiff ridge. For a dense random direction on each ordinary
-chord, set ``coordinate_slices=False``. The reflection part always draws
-dense velocities.
+By default, ``num_cycles=None`` selects ``max(18, D)`` cycles per replacement.
+The runner counts the scalar unit-cube coordinates D for each run before
+allocating storage. Each random sweep visits every axis once. With the
+default one slice per cycle, this gives at least one sweep. Set an explicit
+count to control the cost, for example ``num_cycles=36`` for two sweeps on
+the 18D ridge. A smaller count than D gives a partial sweep. For a dense
+random direction on each ordinary chord, set ``coordinate_slices=False``.
+The reflection part always draws dense velocities.
 
-At the default budget each replacement costs 180 gradient evaluations,
-18 endpoint evaluations and the likelihood calls for 18 ordinary chords.
-With phantom collection enabled the runner retains 17 intermediate cycle
-endpoints. Learning uses the same evaluations with either collection policy.
+With C cycles and the default settings, each replacement costs 10 × C gradient
+evaluations, C endpoint evaluations and the likelihood calls for C ordinary
+chords. With phantom collection enabled the runner retains C − 1 intermediate
+cycle endpoints, giving 17 in 18D and 63 in 64D. Learning uses the same
+evaluations with either collection policy.
 See :doc:`phantom_conditioning` for guidance on evidence uncertainties.
 
 How online tuning works
@@ -125,7 +125,7 @@ dispatched under an earlier setting cannot influence that update. A late
 worker's valid sample still enters the tree.
 
 * **Step size.** The central time per midpoint step, ``h``, starts at
-  ``step_size``. Each cycle chooses one of ``h / 1.6``, ``h`` and ``1.6 * h``
+  ``step_size=0.003``. Each cycle chooses one of ``h / 1.6``, ``h`` and ``1.6 * h``
   with equal probability. It then applies the usual independent uniform
   jitter of up to 20 percent for that path. The score uses the squared
   displacement from the end of the ordinary slice to the retained endpoint.
@@ -136,7 +136,8 @@ worker's valid sample still enters the tree.
   After at least 16 cycles per candidate, move halfway toward the winner
   in log step size. With the default initial value, the central step stays
   between ``0.0001`` and ``0.12``.
-* **Velocity.** The target scale for each axis is its seed standard
+* **Velocity.** Scales stay at one by default. With ``adapt_velocity=True``,
+  the target scale for each axis is its seed standard
   deviation divided by the median across axes, clipped to the range
   1/8 to 8. Periodic coordinates use distances on a circle. Starting at
   one, each scale moves 10 percent toward its target in log space per
@@ -159,11 +160,11 @@ that window into the next depth, even when allocation revisits a lower
 likelihood threshold. The runner keeps one set of settings for the run.
 Direct calls without a run context use the initial step and unit scales.
 
-Set ``adapt_velocity=False`` to keep unit scales while learning the step.
 Set ``adapt_step_size=False`` to retain the initial step with its usual
 jitter. With both disabled, ``state.reflection_tuning`` is ``None``.
-To reproduce the earlier isotropic reflection configuration, also set
-``coordinate_slices=False``.
+To reproduce the earlier fixed isotropic configuration, also set
+``coordinate_slices=False`` and ``num_cycles=18``. Resuming requires the
+saved phantom count. Changing the tuning policy starts a fresh tuning window.
 
 Each fixed choice of scales yields a reversible midpoint move. Feedback
 from earlier replacements can still affect later seeds and evidence

@@ -124,6 +124,7 @@ def resolve_run_config(
             delta_K = replacement_width
     if sampler is None:
         sampler = UniDimSliceSampler(num_slices=max(1, 5 * U_ndims))
+    sampler = sampler._resolve_dimension(U_ndims)
     # The runner owns collection even when the user supplies a sampler. Never
     # silently inherit a conflicting low-level retention setting.
     num_phantom_samples = sampler.max_num_phantom() if collect_phantom_samples else 0

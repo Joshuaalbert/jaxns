@@ -13,9 +13,45 @@ Check component weights and repeat difficult runs before relying on quoted
 uncertainties. Better exploration of some coordinates does not establish
 that every mode survived.
 
-## What the controls measure
+## Choosing the reflection defaults
 
-All runs used 150 roots, uniform allocation, the default replacement width
+`ReflectionSampler()` uses a random sweep of coordinate slices, learns the
+central step size and keeps unit velocity scales. It uses `max(18, D)` cycles
+to allow at least one ordinary slice along each of the D cube coordinates.
+Set `adapt_velocity=True` to enable the diagonal update studied below.
+The bias-study drivers set their cycle counts and velocity policy explicitly.
+
+A separate stress test used the 64D Rosenbrock log likelihood
+`-sum(100 * (x[1:] - x[:-1]**2)**2 + (1 - x[:-1])**2)` with independent
+uniform priors on [−5, 5], 1,920 roots, uniform allocation, default depth
+and phantoms off. Forward and backward quadrature of the adjacent-coordinate
+factors gave a reference log evidence of −298.0541896754. With a learned
+step size on six matched seeds
+(2364000–2364005), learning the velocity scales increased log-evidence
+RMSE from 2.688 to 13.113 nats at 18 cycles and from 0.472 to 7.084 nats
+at 64 cycles. This is why diagonal scaling is opt-in.
+
+On 16 additional matched seeds (2364100–2364115), we kept unit scales
+and varied the cycle count. The mean error column gives the RMS error of
+marginal means in reference standard deviations. Width error is the RMS
+fractional error of marginal standard deviations. Both average over seeds
+and coordinates. Calls count one gradient as one logical evaluation.
+
+| Cycles | Central step | Log-evidence RMSE (nats) | Mean error | Width error | Two-sigma coverage | Mean calls |
+|---:|---|---:|---:|---:|---:|---:|
+| 18 | Fixed | 2.394 | 0.084 | 0.237 | 0/16 | 158.8M |
+| 18 | Learned | 1.869 | 0.083 | 0.198 | 4/16 | 155.8M |
+| 64 | Fixed | 0.644 | 0.015 | 0.043 | 12/16 | 555.6M |
+| 64 | Learned | 0.735 | 0.016 | 0.042 | 12/16 | 555.0M |
+
+Longer chains improved marginal means and widths at about 3.5 times the
+cost. Neither step policy won consistently. With 64 cycles, the reference
+evidence still fell outside twice the quoted uncertainty in four runs
+for each policy. Use independent runs to check accuracy on hard problems.
+
+## What the bias-study controls measure
+
+The bias study used 150 roots, uniform allocation, the default replacement width
 `min(150, 10 D)`, one depth with `dlogZ=log1p(1e-3)`, and coordinate slices.
 Each replacement used 18 cycles of one ordinary chord and ten midpoint steps
 unless explicitly stated below. The initial central step was 0.003 with
@@ -73,7 +109,7 @@ negative first coordinate was also 0.00188 higher with both controls than
 under replay [0.00023, 0.00354]. We therefore slowed the velocity update
 and kept the same step-size rule. We did not optimise this rate over a grid.
 
-## Results for the proposed defaults
+## Results with both controls enabled
 
 The [fresh six-problem study](defaults.csv.gz) uses the 10% velocity update.
 All evidence results below use the deterministic classic estimate, with
