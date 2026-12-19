@@ -174,8 +174,10 @@ def build_block_state(
 ) -> BlockState:
     """Derive likelihood blocks and incoming active lineage counts.
 
-    The returned arrays are padded to the sample array length. Padded entries have
-    `valid=False`, `log_L_blocks=inf`, `block_first_idx=-1`, and zero counts.
+    Block members occupy `block_sample_indices[block_start[g]:block_stop[g]]`.
+    Host validation returns compact arrays for the valid samples and blocks.
+    The compiled path pads to sample capacity with `valid=False`,
+    `log_L_blocks=inf`, `block_first_idx=-1`, and zero counts.
     """
     if num_samples is None:
         num_samples = samples.log_likelihoods.shape[0]
@@ -340,16 +342,8 @@ def _build_block_state_python(
     for size, degree_sum in zip(sizes, block_out_degree, strict=True):
         incoming.append(k)
         k = k - int(size) + int(degree_sum)
-    max_block_size = int(np.max(sizes)) if sizes.size else 0
-    block_sample_indices = np.full(
-        (unique_log_l.shape[0], max_block_size),
-        -1,
-        dtype=np.int64,
-    )
-    for block_idx, (start, stop) in enumerate(zip(starts, stops, strict=True)):
-        block_labels = sorted_labels[start:stop]
-        block_sample_indices[block_idx, :block_labels.shape[0]] = block_labels
-
+    # The sorted labels already group each tie contiguously. Padding every
+    # singleton to the largest plateau can make result validation quadratic.
     state = BlockState(
         log_L_blocks=jnp.asarray(unique_log_l, dtype=samples.log_likelihoods.dtype),
         block_first_idx=jnp.asarray(sorted_labels[starts], dtype=mp_policy.index_dtype),
@@ -359,7 +353,7 @@ def _build_block_state_python(
         valid=jnp.ones(unique_log_l.shape, dtype=mp_policy.bool_dtype),
         block_start=jnp.asarray(starts, dtype=mp_policy.index_dtype),
         block_stop=jnp.asarray(stops, dtype=mp_policy.index_dtype),
-        block_sample_indices=jnp.asarray(block_sample_indices, dtype=mp_policy.index_dtype),
+        block_sample_indices=jnp.asarray(sorted_labels, dtype=mp_policy.index_dtype),
     )
     validate_block_state(state)
     return state

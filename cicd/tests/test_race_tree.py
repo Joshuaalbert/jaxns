@@ -61,15 +61,7 @@ def _expected_plateau_blocks() -> ExpectedBlocks:
         out_degree_sum=np.array([2, 1, 0, 0], dtype=np.int32),
         block_start=np.array([0, 1, 3, 5], dtype=np.int32),
         block_stop=np.array([1, 3, 5, 6], dtype=np.int32),
-        block_sample_indices=np.array(
-            [
-                [101, -1],
-                [100, 102],
-                [104, 105],
-                [103, -1],
-            ],
-            dtype=np.int32,
-        ),
+        block_sample_indices=np.array([101, 100, 102, 104, 105, 103], dtype=np.int32),
     )
 
 
@@ -202,6 +194,34 @@ def test_canonical_block_state_is_invariant_to_generation_order() -> None:
     blocks = _derive_blocks(permuted)
 
     _assert_blocks_match_expected(blocks, expected)
+
+
+@pytest.mark.requirement("REQ-015", "REQ-070", "REQ-174", "REQ-175")
+@pytest.mark.parametrize("singletons, plateau", [(0, 0), (0, 8), (8, 0), (1024, 4096)])
+def test_host_block_membership_stores_each_valid_sample_once(
+        singletons: int, plateau: int,
+) -> None:
+    """One large tie must not expand the storage of every singleton."""
+    n = singletons + plateau
+    # Store the highest likelihood first, with reversed labels within the tie.
+    fixture = RaceTreeFixture(
+        root_out_degree=n,
+        sample_indices=np.arange(n - 1, -1, -1, dtype=np.int32),
+        log_likelihoods=np.concatenate((
+            np.full(plateau, float(singletons)),
+            np.arange(singletons - 1, -1, -1, dtype=float),
+        )),
+        log_L_constraints=np.full(n, -np.inf),
+        out_degree=np.zeros(n, dtype=np.int32),
+    )
+    blocks = _derive_blocks(fixture)
+    assert blocks.block_sample_indices.shape == (n,)
+    np.testing.assert_array_equal(blocks.block_sample_indices, np.arange(n))
+    np.testing.assert_array_equal(blocks.block_stop - blocks.block_start, blocks.block_size)
+    np.testing.assert_array_equal(blocks.incoming_K, n - blocks.block_start)
+    if plateau:
+        assert int(blocks.block_start[-1]) == singletons
+        assert int(blocks.block_stop[-1]) == n
 
 
 @pytest.mark.requirement("REQ-012", "REQ-013")
