@@ -32,6 +32,13 @@ from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
 )
+from jaxns.sampling.reflection import (
+    STEP_RATIO,
+    ReflectionPolicy,
+    ReflectionStats,
+    ReflectionTuning,
+    squared_jump,
+)
 from jaxns.sampling.slice import (
     _new_proposal,
     _sample_direction,
@@ -92,6 +99,19 @@ class AbstractSampler(ABC):
         """Use the ordinary stateless transition unless the kernel needs population geometry."""
         return self.get_sample(key, contour, seed, model=model, args=args, params=params)
 
+    def _sample_chain(
+        self, key: jax.Array, contour: FloatArray, seed: SeedPoint,
+        context: DirectionContext | None, seed_id: IntArray | None, *, model: Model, args, params,
+    ) -> tuple[tuple[UType, FloatArray, IntArray, PhantomSamples], ReflectionStats | None]:
+        """Return a complete chain and any feedback for the coordinator."""
+        result = self._get_sample_in_context(
+            key, contour, seed, context, seed_id, model=model, args=args, params=params
+        )
+        return result, None
+
+    def initialise_reflection(self, dimension: int) -> ReflectionTuning | None:
+        return None
+
     def initialise_covariance(self, dimension: int) -> ContourCovariance | None:
         return None
 
@@ -123,6 +143,10 @@ class AbstractSampler(ABC):
             args=args,
             params=params,
         )
+
+    def _resolve_dimension(self, dimension: int) -> AbstractSampler:
+        """Resolve any dimension-dependent defaults before sizing phantom storage."""
+        return self
 
     def _with_periodic(self, periodic: tuple[bool, ...]) -> AbstractSampler:
         """Return a sampler configured for static U-space topology."""
@@ -422,27 +446,38 @@ UniDimSliceSampler.register_pytree()
 
 @dataclasses.dataclass(slots=True, frozen=True)
 class ReflectionSampler(AbstractSampler, PureDataclassPytree):
-    """Alternate ordinary slices and fixed-length midpoint reflection paths.
+    """Alternate ordinary slices and fixed-count midpoint reflection paths.
+
+    Nested runs tune from ordinary replacements after a batch brings the
+    window to at least 150 chains. Direct calls without a run context use
+    the initial step and unit velocity scales.
 
     Args:
-        num_cycles: Fresh velocity draws per replacement.
+        num_cycles: Fresh velocity draws per replacement. None selects
+            max(18, D) for D scalar unit-cube coordinates.
         slices_per_cycle: Ordinary full-chord slices before each trajectory.
         num_bounces: Gradient-evaluated midpoint steps per trajectory.
-        step_size: Time per step for a standard normal cube-space velocity.
+        step_size: Initial time per step for a standard normal velocity.
             Each trajectory independently jitters this by a factor in [0.8, 1.2].
         num_phantom_samples: Retained cycle endpoints for direct calls. The
             runner controls retention when used through NestedSampler.
         coordinate_slices: Visit cube axes in a fresh random order for each
             sweep of ordinary chords. The midpoint trajectory still draws a
-            dense Gaussian velocity. Defaults to isotropic ordinary chords.
+            dense Gaussian velocity. Set False for isotropic ordinary chords.
+        adapt_step_size: Compare short, central and long steps by normalised
+            reflection displacement per model evaluation.
+        adapt_velocity: Opt in to bounded diagonal velocity scales learned
+            from seed spreads. By default every axis has unit scale.
     """
 
-    num_cycles: int = 18
+    num_cycles: int | None = None
     slices_per_cycle: int = 1
     num_bounces: int = 10
     step_size: float = 0.003
     num_phantom_samples: int = 0
-    coordinate_slices: bool = dataclasses.field(default=False, kw_only=True)
+    coordinate_slices: bool = dataclasses.field(default=True, kw_only=True)
+    adapt_step_size: bool = dataclasses.field(default=True, kw_only=True)
+    adapt_velocity: bool = dataclasses.field(default=False, kw_only=True)
     _periodic: tuple[bool, ...] = dataclasses.field(default=(), kw_only=True)
 
     @classmethod
@@ -456,12 +491,18 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
                 "step_size",
                 "num_phantom_samples",
                 "coordinate_slices",
+                "adapt_step_size",
+                "adapt_velocity",
                 "_periodic",
             ],
         )
 
     def __post_init__(self):
-        if min(map(operator.index, (self.num_cycles, self.slices_per_cycle, self.num_bounces))) < 1:
+        if (
+            (self.num_cycles is not None and operator.index(self.num_cycles) < 1)
+            or operator.index(self.slices_per_cycle) < 1
+            or operator.index(self.num_bounces) < 1
+        ):
             raise ValueError(
                 "num_cycles, slices_per_cycle and num_bounces must be positive integers."
             )
@@ -469,13 +510,34 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
             raise ValueError("step_size must be positive and finite.")
         if type(self.coordinate_slices) is not bool:
             raise TypeError("coordinate_slices must be a bool.")
-        if not 0 <= operator.index(self.num_phantom_samples) < self.num_cycles:
+        if type(self.adapt_step_size) is not bool:
+            raise TypeError("adapt_step_size must be a bool.")
+        if type(self.adapt_velocity) is not bool:
+            raise TypeError("adapt_velocity must be a bool.")
+        retained = operator.index(self.num_phantom_samples)
+        if retained < 0 or (self.num_cycles is not None and retained >= self.num_cycles):
             raise ValueError("num_phantom_samples must exclude the final cycle.")
+
+    def _cycle_count(self, dimension: int) -> int:
+        # With one coordinate slice per cycle, cover every axis at least once.
+        # Keep the original minimum budget on small problems.
+        return max(18, dimension) if self.num_cycles is None else self.num_cycles
+
+    def _resolve_dimension(self, dimension: int) -> ReflectionSampler:
+        if self.num_cycles is not None:
+            return self
+        # A direct-call prefix chosen for a larger cube may be too long here.
+        # The runner selects its own retention once the cycle count is known.
+        return dataclasses.replace(
+            self, num_cycles=self._cycle_count(dimension), num_phantom_samples=0,
+        )
 
     def num_phantom(self) -> int:
         return self.num_phantom_samples
 
     def max_num_phantom(self) -> int:
+        if self.num_cycles is None:
+            raise ValueError("Resolve the cube dimension or set num_cycles before sizing phantoms.")
         return self.num_cycles - 1
 
     def _with_phantom_count(self, num_phantom_samples: int) -> ReflectionSampler:
@@ -488,6 +550,20 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
         if dimension < 1 or (self._periodic and len(self._periodic) != dimension):
             raise ValueError("ReflectionSampler requires a nonempty, aligned cube topology.")
 
+    def initialise_reflection(self, dimension: int) -> ReflectionTuning | None:
+        if not (self.adapt_step_size or self.adapt_velocity):
+            return None
+        policy = ReflectionPolicy(
+            initial_step_size=self.step_size,
+            adapt_step_size=self.adapt_step_size,
+            adapt_velocity=self.adapt_velocity,
+            num_bounces=self.num_bounces,
+            slices_per_cycle=self.slices_per_cycle,
+            coordinate_slices=self.coordinate_slices,
+            periodic=self._periodic,
+        )
+        return ReflectionTuning.initial(policy, dimension)
+
     def get_sample(
         self,
         key: jax.Array,
@@ -498,7 +574,33 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
         args=(),
         params=None,
     ) -> tuple[UType, FloatArray, IntArray, PhantomSamples]:
+        result, _ = self._sample_chain(
+            key, log_L_constraint, seed_point, None, None, model=model, args=args, params=params
+        )
+        return result
+
+    def _sample_chain(
+        self, key: jax.Array, log_L_constraint: FloatArray, seed_point: SeedPoint,
+        context: DirectionContext | None, seed_id: IntArray | None, *, model: Model, args, params,
+    ) -> tuple[tuple[UType, FloatArray, IntArray, PhantomSamples], ReflectionStats | None]:
         point, unravel = ravel_pytree(seed_point.U0)
+        # Direct calls lack the runner's resolved configuration. The flattened
+        # seed size is static even when the chain is traced under vmap.
+        num_cycles = self._cycle_count(point.size)
+        if self.num_phantom_samples >= num_cycles:
+            raise ValueError("num_phantom_samples must exclude the final cycle.")
+        settings = None if context is None else context.reflection
+        scale = None
+        levels = None
+        if settings is not None:
+            if self.adapt_velocity:
+                scale = settings.velocity_scale.astype(point.dtype)
+            if self.adapt_step_size:
+                # Reserve a separate stream so changing the step policy does
+                # not change the chord, velocity or jitter keys.
+                levels = random.randint(
+                    random.fold_in(key, 0x73746570), (num_cycles,), 0, 3
+                )
 
         def likelihood(x):
             return model.log_likelihood(unravel(x), args=args, params=params)
@@ -510,17 +612,28 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
             # get full chords. Draw the order independently of the seed,
             # the contour and the midpoint velocities. Each conditional chord
             # preserves the constrained prior for every fixed order.
-            count = self.num_cycles * self.slices_per_cycle
+            count = num_cycles * self.slices_per_cycle
             sweeps = (count + point.size - 1) // point.size
             order_key = random.fold_in(key, 0x61786573)  # Independent "axes" PRNG stream.
             order_keys = random.split(order_key, sweeps)
             order = jax.vmap(lambda k: random.permutation(k, point.size))(order_keys)
-            axes = order.reshape(-1)[:count].reshape(self.num_cycles, self.slices_per_cycle)
+            axes = order.reshape(-1)[:count].reshape(num_cycles, self.slices_per_cycle)
         else:
             axes = None
 
+        totals = None
+        if settings is not None:
+            # Carry three totals in the scan to avoid storing one displacement
+            # vector per cycle. Velocity-only tuning leaves these totals zero.
+            totals = (
+                jnp.zeros(3, mp_policy.count_dtype),
+                jnp.zeros(3, mp_policy.count_dtype),
+                jnp.zeros((3, point.size), mp_policy.measure_dtype),
+            )
+
         def cycle(carry, inputs):
-            cycle_key, chord_axes = inputs
+            current, totals = carry
+            cycle_key, chord_axes, level = inputs
             slice_key, velocity_key, time_key = random.split(cycle_key, 3)
 
             def chord(current, inputs):
@@ -544,28 +657,49 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
 
             (x, log_l, calls), _ = jax.lax.scan(
                 chord,
-                carry,
+                current,
                 (random.split(slice_key, self.slices_per_cycle), chord_axes),
             )
             velocity = random.normal(velocity_key, x.shape, dtype=x.dtype)
-            step = self.step_size * random.uniform(time_key, dtype=x.dtype, minval=0.8, maxval=1.2)
+            step = self.step_size
+            if level is not None:
+                ratio = jnp.asarray(STEP_RATIO, x.dtype)
+                step = settings.step_size.astype(x.dtype) * ratio ** (level - 1)
+            step *= random.uniform(time_key, dtype=x.dtype, minval=0.8, maxval=1.2)
             y, _ = midpoint_trajectory(
-                x, velocity, step, self.num_bounces, gradient, self._periodic
+                x, velocity, step, self.num_bounces, gradient, self._periodic, velocity_scale=scale
             )
             value = likelihood(y).astype(log_l.dtype)
             # Volume and Gaussian velocity density are preserved. Only endpoint
             # support enters MH, even if a midpoint is outside the contour.
             accept = jnp.isfinite(value) & (value > log_L_constraint)
-            x, log_l = jnp.where(accept, y, x), jnp.where(accept, value, log_l)
-            return (x, log_l, calls + self.num_bounces + 1), (x, log_l)
+            retained = jnp.where(accept, y, x)
+            log_l = jnp.where(accept, value, log_l)
+            calls += self.num_bounces + 1
+            if level is not None:
+                # A rejection contributes zero even if its preceding chord
+                # travelled far. Charge the entire cycle to this step size.
+                tag = jax.nn.one_hot(level, 3, dtype=mp_policy.count_dtype)
+                counts, costs, jumps = totals
+                delta = squared_jump(x, retained, self._periodic)
+                totals = (
+                    counts + tag,
+                    costs + tag * (calls - current[2]),
+                    jumps + tag[:, None] * delta,
+                )
+            return ((retained, log_l, calls), totals), (retained, log_l)
 
-        (x, log_l, calls), (points, values) = jax.lax.scan(
-            cycle,
-            (point, seed_point.log_L0, jnp.asarray(0, mp_policy.count_dtype)),
-            (random.split(key, self.num_cycles), axes),
+        initial = (point, seed_point.log_L0, jnp.asarray(0, mp_policy.count_dtype))
+        ((x, log_l, calls), totals), (points, values) = jax.lax.scan(
+            cycle, (initial, totals), (random.split(key, num_cycles), axes, levels)
         )
+        stats = None
+        if settings is not None:
+            stats = ReflectionStats(
+                settings.generation, point.astype(mp_policy.measure_dtype), *totals
+            )
         p = self.num_phantom_samples
-        return (
+        result = (
             unravel(x),
             log_l,
             calls,
@@ -575,6 +709,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
                 valid_mask=jnp.asarray(p > 0),
             ),
         )
+        return result, stats
 
 
 ReflectionSampler.register_pytree()

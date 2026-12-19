@@ -18,6 +18,7 @@ from jaxns.sampling.protocol import (
     LikelihoodEvaluation,
     LikelihoodRequest,
 )
+from jaxns.sampling.reflection import ReflectionStats
 
 if TYPE_CHECKING:
     from jaxns.constrained_sampler import AbstractSampler
@@ -67,7 +68,7 @@ def sample_complete_chains(
 
     def sample_one(sample_key, constraint, seed_u, seed_log_likelihood, seed_id):
         seed = SeedPoint(U0=seed_u, log_L0=seed_log_likelihood)
-        return sampler._get_sample_in_context(
+        return sampler._sample_chain(
             sample_key,
             constraint,
             seed,
@@ -96,17 +97,13 @@ def sample_complete_chains(
             request.seed_points.log_L0,
             request.seed_id_array(),
         )
-    (
-        U_samples,
-        log_likelihoods,
-        num_evals,
-        phantom_samples,
-    ) = sampled
+    (U_samples, log_likelihoods, num_evals, phantom_samples), stats = sampled
     return ConstrainedSampleBatch(
         U_samples=U_samples,
         log_likelihoods=log_likelihoods,
         num_likelihood_evaluations=num_evals,
         phantom_samples=phantom_samples,
+        reflection_stats=stats,
     )
 
 
@@ -134,7 +131,9 @@ def sample_request(
     from_root = request.valid & request.from_root
     chain_valid = request.valid & ~request.from_root
     width = request.valid.shape[0]
+    settings = None if request.directions is None else request.directions.reflection
     empty = ConstrainedSampleBatch(
+        reflection_stats=None if settings is None else ReflectionStats.empty(settings, width),
         U_samples=jax.tree.map(jnp.zeros_like, request.seed_points.U0),
         log_likelihoods=jnp.full_like(request.log_L_constraints, -jnp.inf),
         num_likelihood_evaluations=jnp.zeros((width,), mp_policy.count_dtype),

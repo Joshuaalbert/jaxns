@@ -520,12 +520,13 @@ STANDARD_PROBLEM_CASES = [
     StandardProblemCase('weak_curved_mvn8', _weak_curved_mvn8_model_case),
     StandardProblemCase('weak_curved_spike_slab8', _weak_curved_spike_slab8_model_case),
     StandardProblemCase('weak_curved_spike_slab10', _weak_curved_spike_slab10_model_case),
-    # Two coordinate sweeps free the nuisance axes, while the dense reflected
-    # trajectories still move along the curved ridge. Both budgets used the
-    # reported 150 roots in the independent comparison in issue #315.
+    # Keep the two-sweep comparison from #315 fixed across changes to
+    # reflection defaults. The online kernel has a separate accuracy check.
     StandardProblemCase(
         'stiff_curved_ridge18', _stiff_ridge_case,
-        sampler=ReflectionSampler(num_cycles=36, coordinate_slices=True),
+        sampler=ReflectionSampler(
+            num_cycles=36, coordinate_slices=True, adapt_step_size=False, adapt_velocity=False,
+        ),
         roots=150, classic_sigma=2.0,
     ),
 ]

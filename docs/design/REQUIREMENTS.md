@@ -296,10 +296,17 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   frozen pool excluding the selected seed. The regularized Gaussian component retains full support.
 - **REQ-104** Optional exact Hessian directions use the actual cube log-likelihood Hessian, the
   pre-dispatch observed peak and an endpoint angular-density Metropolis correction.
-- **REQ-105** The supported reflection sampler alternates ordinary slices with fixed-duration
-  reversible midpoint paths, checking strict support at the endpoint and retaining rejected states.
-  Optional coordinate chords visit each axis once per random sweep, with the order drawn
-  independently of the coordinates. Midpoint velocities retain their dense Gaussian law.
+- **REQ-105** The reflection sampler alternates ordinary slices with reversible midpoint paths,
+  checking strict support at the endpoint and retaining rejected states. Coordinate chords are
+  the default and visit each axis once per independent random sweep. Isotropic chords remain
+  available. Both use a fresh dense Gaussian velocity for each path. Unless explicitly set,
+  the cycle count is max(18, D) for D scalar cube coordinates. Resolve it for the active
+  model inputs before sizing phantom storage.
+- **REQ-262** Reflection runs adapt the central step by default. Diagonal velocity scaling
+  is opt-in. Requests freeze the independently selected settings. Updates use only
+  completed, current-generation non-root chains, after at least 150 such replacements. Preserve
+  partial windows and settings on compatible resume, independently of phantom retention. Use
+  circular distances for periodic coordinates and scale drift and gradient consistently.
 - **REQ-106** Constrained chains are sampled at fixed replacement width and keep stable logical IDs
   even though their likelihood-evaluation counts differ. Each physical likelihood call is a
   fixed-width batch of the chains' ready proposals; finished lanes use `U=0.5` filler whose result

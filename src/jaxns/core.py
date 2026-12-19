@@ -92,7 +92,7 @@ class NestedSampler(PureDataclassPytree):
     recompilation pause for each new shape.
 
     When ``collect_phantom_samples=True``, every intermediate chain state is
-    retained: num_slices - 1 phantoms per classic replacement. The runner owns
+    retained (num_slices - 1 for slices or num_cycles - 1 for reflections). The runner owns
     this choice even with an explicit sampler. A shorter prefix can later be
     selected by ``sample_evidence`` without changing the stored observations.
 
@@ -208,6 +208,7 @@ class NestedSampler(PureDataclassPytree):
         return dataclasses.replace(
             state,
             covariance_data=config.sampler.initialise_covariance(config.dimension),
+            reflection_tuning=config.sampler.initialise_reflection(config.dimension),
             random_key=run_key,
             goal_key=run_key,
             # Initialisation is a Python goal boundary. Marking it this way

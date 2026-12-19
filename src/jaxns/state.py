@@ -16,7 +16,8 @@ from jaxns.model import Model
 from jaxns.pytree import PureDataclassPytree
 from jaxns.results import BlockData, NestedSamplerResults
 from jaxns.samples import Samples, UType
-from jaxns.sampling.covariance import ContourCovariance
+from jaxns.sampling.covariance import ContourCovariance, DirectionContext
+from jaxns.sampling.reflection import ReflectionTuning
 from jaxns.shrinkage.classic import (
     classic_dirichlet_concentrations,
     dirichlet_probability_means,
@@ -77,6 +78,7 @@ class State(PureDataclassPytree):
     # parent identities to scientific samples or results.
     scheduler_data: ThreadSchedule | None = None
     covariance_data: ContourCovariance | None = None
+    reflection_tuning: ReflectionTuning | None = None
 
     @classmethod
     def unflatten(cls, aux_data, children):
@@ -89,9 +91,26 @@ class State(PureDataclassPytree):
             children = [fields]
         return cls.build_unflatten(aux_data, children)
 
+    def direction_context(self, sampler: "AbstractSampler") -> DirectionContext | None:
+        """Freeze geometry at dispatch, before any replacement in this batch."""
+        if self.reflection_tuning is not None:
+            return DirectionContext(reflection=self.reflection_tuning.settings)
+        return sampler.direction_context(self.covariance_data, self.log_L_supremum)
+
     def with_sampler_geometry(self, sampler: "AbstractSampler", dimension: int) -> "State":
         """Preserve a compatible fit across resume, or initialise the selected policy."""
+        tuning = sampler.initialise_reflection(dimension)
+        if tuning is not None:
+            if (
+                self.reflection_tuning is not None
+                and self.reflection_tuning.policy == tuning.policy
+                and self.reflection_tuning.settings.velocity_scale.size == dimension
+            ):
+                return self
+            return dataclasses.replace(self, reflection_tuning=tuning, covariance_data=None)
         desired = sampler.initialise_covariance(dimension)
+        if self.reflection_tuning is not None:
+            return dataclasses.replace(self, reflection_tuning=None, covariance_data=desired)
         if desired is None and self.covariance_data is None:
             return self
         if desired is None or self.covariance_data is None:
