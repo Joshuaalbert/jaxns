@@ -197,8 +197,6 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
             contour. Enabled for nonperiodic multidimensional runs unless using the exact Hessian.
         refresh_efolds: Change in expected log prior volume between covariance fits.
         relative_regularisation: Isotropic variance added relative to the mean axis variance.
-        differential_probability: Chance of selecting a pair difference from the frozen
-            population in place of a Gaussian whitened direction. Defaults to zero.
         hessian_dimension: Effective quadratic dimension for contour scaling. Defaults to
             the number of cube coordinates.
     """
@@ -212,7 +210,6 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
     whiten: bool = True
     refresh_efolds: float = 1.0
     relative_regularisation: float = 1e-8
-    differential_probability: float = 0.0
     hessian_dimension: int | None = None
 
     @classmethod
@@ -228,7 +225,6 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
                 "whiten",
                 "refresh_efolds",
                 "relative_regularisation",
-                "differential_probability",
             ],
         )
 
@@ -258,10 +254,6 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
             raise ValueError("refresh_efolds must be positive and finite.")
         if not math.isfinite(self.relative_regularisation) or self.relative_regularisation <= 0:
             raise ValueError("relative_regularisation must be positive and finite.")
-        if not 0 <= self.differential_probability < 1:
-            raise ValueError("differential_probability must be in [0, 1).")
-        if self.differential_probability and (not self.whiten or self.use_exact_hessian):
-            raise ValueError("Differential directions require covariance whitening.")
         if self.hessian_dimension is not None and (
             not self.use_exact_hessian or operator.index(self.hessian_dimension) < 1
         ):
@@ -277,7 +269,7 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
     def initialise_covariance(self, dimension: int) -> ContourCovariance | None:
         if dimension < 2 or self.covariance_refresh() is None:
             return None
-        return empty_covariance(dimension, 32 if self.differential_probability else 0)
+        return empty_covariance(dimension)
 
     def direction_context(
         self, covariance: ContourCovariance | None, peak: FloatArray
@@ -286,17 +278,12 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
             return DirectionContext(peak=peak)
         return None if covariance is None else covariance.context
 
-    def slice_direction(self, key, template, context, seed_id, contour):
+    def slice_direction(
+        self, key: jax.Array, template: TreeField, context: DirectionContext | None, seed_id: IntArray
+    ) -> TreeField:
         if context is None or (context.cholesky is None and context.crossfit_cholesky is None):
             return _sample_direction(key, template)
-        return population_direction(
-            key,
-            template,
-            context,
-            seed_id,
-            contour,
-            self.differential_probability,
-        )
+        return population_direction(key, template, context, seed_id)
 
     def num_phantom(self) -> int:
         return self.num_phantom_samples
@@ -316,8 +303,6 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
         return dataclasses.replace(self, num_phantom_samples=num_phantom_samples)
 
     def validate_core(self, dimension: int) -> None:
-        if self.differential_probability and (self._periodic or dimension < 2):
-            raise ValueError("Differential directions require a nonperiodic multidimensional cube.")
         if self.use_exact_hessian and dimension < 1:
             raise ValueError("Exact Hessian directions need at least one cube coordinate.")
         if self.hessian_dimension is not None and self.hessian_dimension > dimension:
@@ -396,13 +381,10 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
                 ),
             )
 
-        # Keep the original first-transition key order for reproducible
-        # isotropic runs, including continuation batching and old checkpoints.
+        # Keep the first-transition key order aligned with continuation batching.
         direction_key, sample_key = random.split(key)
         sample_key, first_key = random.split(sample_key)
-        direction = self.slice_direction(
-            direction_key, TreeField(seed_point.U0), context, seed_id, log_L_constraint
-        )
+        direction = self.slice_direction(direction_key, TreeField(seed_point.U0), context, seed_id)
 
         def transition(carry, step_key):
             x, direction, calls = carry
@@ -415,9 +397,7 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
                 self._periodic,
             )
             after_key = _slice_keys(step_key, self._periodic)[-1]
-            direction = self.slice_direction(
-                after_key, direction, context, seed_id, log_L_constraint
-            )
+            direction = self.slice_direction(after_key, direction, context, seed_id)
             return (y, direction, calls + evaluations), (y.tree, log_l)
 
         initial = (TreeField(seed_point.U0), direction, jnp.asarray(0, mp_policy.count_dtype))

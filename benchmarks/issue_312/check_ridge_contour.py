@@ -52,17 +52,10 @@ def main() -> None:
     population = constrained_draws(generator, count)
     covariance = np.cov(population.T)
     covariance += 1e-8 * np.trace(covariance) / 18 * np.eye(18)
-    bank = population[:32]
-    context = DirectionContext(
-        cholesky=jnp.asarray(np.linalg.cholesky(covariance)),
-        donors=bank,
-        donor_ids=jnp.arange(32),
-        donor_log_l=jax.vmap(model.log_likelihood)(bank),
-    )
+    context = DirectionContext(cholesky=jnp.asarray(np.linalg.cholesky(covariance)))
     arms = [
         ("isotropic", UniDimSliceSampler(90, whiten=False), None),
         ("whitening", UniDimSliceSampler(90), context),
-        ("pair25", UniDimSliceSampler(90, differential_probability=0.25), context),
         (
             "exact_hessian",
             UniDimSliceSampler(90, use_exact_hessian=True),

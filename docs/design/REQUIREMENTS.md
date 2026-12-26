@@ -105,7 +105,7 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   specialization. A partial group may run after a short bounded fill interval so a wide worker
   cannot deadlock a sparsely populated queue.
 - **REQ-039** Workers group tasks with identical frozen direction geometry or Hessian peak.
-  Individual donor exclusions and stationary seed coordinates remain lane-specific.
+  Each lane retains its own stationary seed coordinates and seed ID for factor selection.
 - **REQ-040** A worker executes complete constrained-sampling tasks and keeps their continuation
   state locally; individual likelihood evaluations inside data-dependent sampler loops never cross
   IPC.
@@ -290,10 +290,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   explicit correctness reference and fallback.
 - **REQ-102** The default multidimensional nonperiodic slice sampler caches a regularized covariance
   of classic points alive at the dispatch contour (birth at or below it, death strictly above it).
-  Each chain's direction fit excludes its own seed. The fit is frozen within chains, refreshed
-  at a configurable change in expected log prior volume and persisted on state.
-- **REQ-103** Differential proposals draw two distinct donors alive at the lane contour from a
-  frozen pool excluding the selected seed. The regularized Gaussian component retains full support.
+  Each chain's direction fit excludes its own seed. Transform standard Gaussian draws by the
+  fitted Cholesky factor and normalize them to unit length. The fit is frozen within chains,
+  refreshed at a configurable change in expected log prior volume and persisted on state.
 - **REQ-104** Optional exact Hessian directions use the actual cube log-likelihood Hessian, the
   pre-dispatch observed peak and an endpoint angular-density Metropolis correction.
 - **REQ-105** The reflection sampler alternates ordinary slices with reversible midpoint paths,

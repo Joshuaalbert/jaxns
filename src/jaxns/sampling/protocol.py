@@ -64,7 +64,7 @@ class ConstrainedSampleRequest(PureDataclassPytree):
     log_L_constraints: FloatArray  # [S]
     seed_points: SeedPoint  # U0 [S, ...], log_L0 [S]
     directions: DirectionContext | None = None
-    seed_ids: IntArray | None = None  # [S] identity for excluding the chain's own donor
+    seed_ids: IntArray | None = None  # [S] select the factor fitted without this seed's group
 
     @classmethod
     def unflatten(cls, aux_data, children):
