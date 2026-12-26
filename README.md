@@ -276,6 +276,32 @@ requests.
 
 # Change Log
 
+## JAXNS 3.1.0
+
+- `UniDimSliceSampler` now whitens directions by default for multidimensional
+  models without periodic coordinates. Each chain uses a covariance fitted
+  without its own seed. Set `whiten=False` to keep isotropic directions.
+- For differentiable likelihoods, both runners now support
+  `ReflectionSampler()`. It alternates coordinate slices with midpoint
+  reflections and learns the step size online. Velocity scaling is opt-in.
+  Slice sampling also supports `use_exact_hessian=True` with a correction
+  for position-dependent directions. Computing a dense Hessian at each
+  proposal can be expensive. See the
+  [sampler guide](docs/user-guide/constrained_samplers.rst).
+- `allocation_target` accepts a dictionary of relative weights for
+  `uniform`, `evidence_improving` and `posterior_improving`. Single policy
+  names still work.
+- Fixed slice bounds for seeds on cube faces and preserved random batches
+  when sample storage grows. Host validation now uses linear memory for
+  groups of tied likelihoods.
+- Added an 18-dimensional curved ridge to the standard tests and documented
+  [when phantom conditioning can underestimate evidence uncertainty](docs/user-guide/phantom_conditioning.rst).
+
+**Upgrading from 3.0.0.** Choose directions on the sampler. Remove calls to
+`state.fit_gmm_directions()`, `state.gmm_directions()` and
+`state.iso_directions()`. Finish existing runs with the version that wrote
+their checkpoints. Upgrade distributed clients and workers together.
+
 26 Aug, 2026 -- JAXNS 3.0.0. Major paper-driven core and public API update:
 
 - Added race-tree nested sampling with dynamic lineage allocation, a Python
