@@ -10,6 +10,11 @@
 *.pkl
 *.json
 
+# Keep per-run benchmark output local. Commit scripts and aggregate reports.
+/benchmarks/*/raw/
+/benchmarks/raw/
+/benchmarks/logs/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

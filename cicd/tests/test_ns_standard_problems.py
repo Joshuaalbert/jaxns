@@ -219,7 +219,7 @@ def _jones_scalar_model_case(periodic: bool = True):
 
     # Independent nested quadrature integrates the periodic constant and
     # uncertainty before tensor quadrature over DTEC and clock. See
-    # benchmarks/issue_275/jones_reference.py for the convergence evidence.
+    # the archived Jones reference for #275 linked in benchmarks/history.md.
     log_Z_true = jnp.asarray(34.803948945405, dtype=dtype)
     return Model(prior_model=prior_model), log_Z_true
 
@@ -619,7 +619,7 @@ def test_nested_sampling_run_results(case, collect_phantom_samples):
     if collect_phantom_samples:
         # Keep the established D-observation accuracy gate fixed when the
         # storage policy changes. Full-retention uncertainty can be narrower
-        # without calibrated coverage (see benchmarks/issue_307/README.md).
+        # without calibrated coverage (see #307 in benchmarks/history.md).
         evidence = results.sample_evidence(
             num_samples=case.evidence_draws,
             phantom_conditioning=True,

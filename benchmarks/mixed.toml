@@ -1,0 +1,13 @@
+# Only use a GPU allocated exclusively to this benchmark.
+[runtime]
+stack_id = "benchmark-mixed"
+
+[network]
+port = 5556
+
+[[workers]]
+platform = "cpu"
+
+[[workers]]
+platform = "gpu"
+device = 0

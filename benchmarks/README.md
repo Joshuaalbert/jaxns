@@ -1,0 +1,153 @@
+# JAXNS performance benchmarks
+
+Use this suite to compare changes to the sampler and runners. Every problem
+runs the four combinations of `uniform` and `evidence_improving` with the
+default slice sampler and `ReflectionSampler()`. Leave every other sampler and
+runner setting at its library default. For the current release that includes
+whitening for slice sampling, online step adaptation for reflection sampling,
+`30 * D` roots, the default remaining-evidence cutoff and no phantoms.
+
+See the [CPU baseline](baseline.md) and [historical studies](history.md).
+The [models](problems.py), [runner](run.py) and [report](report.py) are
+separate so that a user can reuse just the sampling example.
+
+## A single run
+
+Run from the checkout root with the package installed from this revision.
+The following example uses the ridge from the standard tests.
+
+```python
+import jax
+
+from benchmarks.problems import problem
+from jaxns.constrained_sampler import ReflectionSampler
+from jaxns.core import NestedSampler
+
+model = problem("ridge").model
+model.sanity_check(jax.random.PRNGKey(42))
+runner = NestedSampler(
+    model=model,
+    allocation_target="uniform",
+    sampler=ReflectionSampler(),
+)
+state = runner.run(key=jax.random.PRNGKey(100))
+result = state.to_result()
+print(result.log_Z_mean, result.log_Z_uncert, result.total_num_likelihood_evaluations)
+
+def precise(state):
+    return bool(state.expected_log_Z_uncert <= 0.2)
+
+if not int(state.termination_reason) and not precise(state):
+    state = runner.resume_until_goal(state, precise)
+if int(state.termination_reason) or not bool(state.depth_reached) or not precise(state):
+    raise RuntimeError("The requested precision was not reached.")
+print(state.expected_log_Z_mean, state.total_num_likelihood_evaluations)
+```
+
+Omit `sampler` for the default `UniDimSliceSampler`. Change
+`allocation_target` to `"evidence_improving"` for the other allocation.
+Starting with `run()` captures the ordinary result before any extra work.
+If only the precision goal matters, use
+`runner.run_until_goal(lambda s: int(s.goal_loop_iter) > 0 and precise(s), key=key)`
+with an explicit random key. The iteration guard skips the initial roots.
+
+## Accuracy and efficiency
+
+```bash
+python -m pip install -e '.[distributed]'
+export JAX_ENABLE_X64=1
+export PYTHONPATH="$PWD/src:$PWD"
+export JAX_PLATFORMS=cpu
+python -m benchmarks.run accuracy --output benchmarks/raw/accuracy --plots
+python -m benchmarks.report benchmarks/raw/accuracy > benchmarks/raw/accuracy.csv
+```
+
+| Problem | Likelihood under a uniform cube prior | Posterior error per run |
+| --- | --- | --- |
+| `ridge` | 18D [sinusoidal ridge](../cicd/tests/stiff_ridge.py), width `1e-5`, 14 Gaussian coordinates and two inert coordinates | Largest absolute fractional width error over the ridge coordinate and the two inert coordinates |
+| `weak` | 18D mixture with 95% at 0.30 and 5% at 0.70 on each axis, widths 0.065 and 0.055 | Estimated weak component mass minus 0.05, using posterior-weighted component probabilities |
+| `many` | 18D product with two symmetric peaks on each of eight axes and ten Gaussian axes | Total variation distance, half the sum of absolute errors in the 256 orthant probabilities |
+
+The Gaussian factors in the mixtures are normalized on the cube. The ridge
+reference includes the small Gaussian tail correction. All three have log
+evidence zero to the precision relevant here.
+
+- The default cohort uses 30 independent seeds from 100 through 129. Start
+  with `--problem many --seeds 2` for a short smoke test. Use a fresh output
+  directory per revision. Each invocation creates files exclusively.
+- For parallel jobs, split over `--problem`, `--allocation`, `--sampler` or
+  disjoint `--start` and `--seeds` ranges. Pass all output directories to
+  the report together. It checks paired seeds and a full four-way comparison
+  for each included problem and execution mode.
+- Bias is the mean signed error in log evidence. RMSE is the square root of
+  the mean squared error. Both are in nats. The report also gives the mean
+  quoted uncertainty, mean and sample standard deviation of errors divided by
+  that uncertainty, and the fraction within two quoted standard deviations.
+- `mean_evals` measures default work. `evals_to_target` includes the default
+  run and any continuation to `--target` (default 0.2 nats). The check occurs
+  at completed depth boundaries. A hard stop counts as a miss. If any seed
+  misses, the report gives the success count and mean work spent and leaves
+  cost to target and goal accuracy blank. Check `goal_rmse` alongside cost.
+  Reaching a quoted uncertainty does not establish accuracy. Evaluation counts
+  use JAXNS's logical work counter. Each reflection midpoint counts as a
+  gradient evaluation and the endpoint as a likelihood evaluation. Their
+  wall costs can differ substantially.
+- `posterior_rmse` uses the per-run error in the table at the default stop.
+  For the weak mode, `below_tenth` counts runs with less than one tenth of
+  the true mass and `above_half` counts assignments above half the posterior.
+- `--plots` writes a corner plot and shrinkage diagnostics for the first
+  seed of each setting. To investigate an outlier, rerun its seed with
+  `--start SEED --seeds 1 --plots` in a separate directory.
+
+## Wall time
+
+Time a cheap normalized 6D Gaussian with width 0.12, using five paired seeds
+from 0 through 4. Run the local and distributed measurements separately on
+idle hardware. The distributed example starts two real CPU worker processes
+on one host. Choose a free port and an unused stack ID in [cpu.toml](cpu.toml).
+
+```bash
+python -m benchmarks.run timing --output benchmarks/raw/local
+(
+  set -e
+  config=benchmarks/cpu.toml
+  JAX_NUM_CPU_DEVICES=2 jaxns-cli --config "$config" up
+  trap 'jaxns-cli --config "$config" down' EXIT
+  python -m benchmarks.run timing --config "$config" --output benchmarks/raw/distributed
+)
+python -m benchmarks.report benchmarks/raw/local benchmarks/raw/distributed > benchmarks/raw/timing.csv
+```
+
+For an exclusively allocated GPU, substitute [mixed.toml](mixed.toml) and
+set its GPU device to the allocated device. The coordinator stays on CPU.
+Both worker types use the default batch size of one. Keep each topology in
+its own report. The driver only observes the configured pool and submits
+scientific work. It never manages its lifecycle.
+
+Use the same model with a running coordinator in a user script as follows.
+
+```python
+from jaxns.distributed_core import DistributedNestedSampler
+
+runner = DistributedNestedSampler(model=model, coordinator_port=5555)
+finished = runner.run(key=jax.random.PRNGKey(100))
+result = finished.to_result()
+```
+
+The timer covers `run()` through synchronization of the scientific state,
+including worker registration and transport. It excludes startup, model
+validation, key construction, worker status queries, result conversion and
+plots. A separate warm-up uses seed 2147483647. If JAX reports compilation
+during a later run, the driver records the extra warm-up and repeats the
+same seed up to three times. Repeated compilation fails the measurement.
+The report gives median and quartiles in seconds. Compilation and warm-up
+times include all warm-up attempts. Worker compile seconds sum across
+processes and may overlap. Peak RSS is the scientific process high-water
+mark in KiB, including earlier settings run in that process.
+
+Compare revisions on the same host, devices, precision, seed set and
+worker configuration. Inspect the recorded resolved budgets, particularly
+`delta_K`, which differs by runner and allocation. Use `--revision` for a
+source snapshot without Git metadata. Keep raw files and plots local under
+`benchmarks/raw/`. Commit only reviewed aggregate comparisons. Shared CI
+runs deterministic contract tests and has no wall-time threshold.

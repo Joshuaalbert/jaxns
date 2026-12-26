@@ -1,35 +1,57 @@
 # Agent Notes (jaxns)
 
-- The Agent should have read LEARNINGS.md.
-- Optional orientation: if the intended system behavior, scientific model, or
-  collaboration style is still unclear, read [COMMON_CONTEXT.md](COMMON_CONTEXT.md)
-  before acting. It is a mental-model aid, not a substitute for the current
-  requirements, invariants, design docs, paper, or code.
+Start with the [requirements](docs/design/REQUIREMENTS.md) and
+[source layout](docs/design/SOURCE_LAYOUT.md). Read the relevant design docs,
+paper and implementation before changing scientific behavior.
 
 ## Repo Layout
 
-- Packages: `packages/jaxns/`
-- Packaging: `setuptools` via `pyproject.toml` (`build-backend = setuptools.build_meta`)
-- Python: `>=3.10`
-- Layout: `src/` (code lives in `src/jaxns/...`)
-- Deps: `[project].dependencies` and `[project.optional-dependencies]` in `pyproject.toml`
-- Tests: `pytest.ini` sets `python_files=test*` (name tests `test_*.py`)
+- The package lives in `src/jaxns/`. See `pyproject.toml` for setuptools,
+  Python (>=3.10), dependencies and extras.
+- Name unit tests `cicd/tests/test_*.py`. Link every test to one or more
+  requirements with `@pytest.mark.requirement(...)` and cover every requirement
+  with at least one test. Check both directions with
+  `conda run -n jaxns_py python -m pytest --collect-only --check-requirements cicd/tests`.
+- Run Python, pytest, flake8 and ruff through `conda run -n jaxns_py` locally.
 
-### Run Things (all packages)
+## Sampling and evidence
 
-There is a conda env called `jaxns_py` for local development. To run tests and linters across all packages, use:
-
-```bash
-conda run -n jaxns_py ...
-```
-
-For terminal calls to python likewise, use:
-
-```bash
-conda run -n jaxns_py python -c "..."
-```
-
-Note: we use conda to manage the python version in our local development environment. The env is called `jaxns_py`.
+- Store classic and phantom payloads in append order. Merge only the lightweight
+  likelihood index and exclude padding. Reordering payloads each iteration
+  adds device work and memory traffic.
+- Uniform allocation round `k` targets `d0 + delta_K * k`, where `d0` is the
+  initial root count and `k` starts at zero. A utility policy requests a direct
+  gap of `ceil(delta_K * unit_peak_utility)`. For mixed policies, normalize the
+  weights, combine the unrounded gaps and round up once.
+- Replacement width controls how many frozen thread heads execute together.
+  A vmapped rejection loop waits for its slowest lane. Profile narrower batches
+  on hard targets. For [v2 comparisons](benchmarks/history.md), match
+  the stopping rule (`dlogZ=log1p(1e-3)`), sample budgets and hardware, and
+  separate compilation from steady-state timing.
+- A stationary seed must satisfy `birth <= parent < log_L`. Enforce distinct
+  seeds only among lanes at the same contour. Exclusions across nested
+  contours bias the selected likelihood ranks.
+- Use a bounded recent-sample reservoir only within one frozen thread schedule.
+  Once it drains, publish every newly stationary classic to the exact seed
+  source before projecting the same allocation target again.
+- Freeze the observed peak and fitted geometry before dispatch. For whitening,
+  fit on the group opposite the seed and keep group assignments fixed until
+  refresh. Including the seed can shrink the variance even on a flat cube.
+  Exact Hessian directions depend on position, so evaluate the forward and
+  reverse angular densities at their respective endpoints.
+- A singleton likelihood block has exact two-class shrinkage `Beta(K, 1)`
+  for incoming live count `K`. Draw `U**(1/K)` with uniform `U` and reserve
+  the equality class for genuine ties.
+- Within each evidence draw, share one `Gamma(1, 1)` weight across all blocks
+  of each retained stationary phantom chain cluster. Root ancestry does not
+  identify these clusters. Phantom retention must preserve the classic chain.
+- [Storage growth](docs/design/interface/sample_storage.md) resumes the same
+  unfinished depth epoch. Preserve random keys and allocation rounds across a
+  resize. Evaluate custom scientific goals only at completed epoch boundaries.
+- Automatic checkpoints are opt-in saves of the full `State` or
+  `DistributedState` pytree. The checkpoint layer publishes atomically and
+  detects corruption. Callers must ensure model, argument, sampler and runner
+  compatibility on resume.
 
 
 ## The primary goal of agent
@@ -139,3 +161,5 @@ Additional conventions (helpful when adding new code):
 - Avoid committing local envs/credentials (`.env`, `.venv/`, `*.egg-info/` are gitignored).
 - Don’t add editor-specific settings unless asked (`.idea/` exists locally but isn’t a repo standard).
 - Keep generated build artifacts out of PRs (`dist/`, `build/`).
+- Use the [benchmark suite](benchmarks/README.md) for performance comparisons.
+  Keep per-run records and plots out of Git. Report each problem separately.

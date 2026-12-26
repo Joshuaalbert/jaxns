@@ -14,7 +14,7 @@ from jaxns.types import BoolArray, FloatArray, IntArray
 WINDOW_CHAINS = 150
 STEP_RATIO = 1.6
 # Giving the newest spread estimate 70% weight biased log evidence on
-# Rosenbrock relative to independent replay. See benchmarks/issue_317.
+# Rosenbrock relative to independent replay. See the bias study in issue #317.
 VELOCITY_RATE = 0.1
 
 

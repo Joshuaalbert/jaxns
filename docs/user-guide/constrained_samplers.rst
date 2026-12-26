@@ -160,7 +160,7 @@ Each fixed choice of scales yields a reversible midpoint move. Feedback
 from earlier replacements can still affect later seeds and evidence
 estimates. For evidence-sensitive work, compare independent runs with
 and without tuning and check mode weights when possible. The
-`bias study <https://github.com/Joshuaalbert/jaxns/tree/develop/benchmarks/issue_317>`_
+`bias study <https://github.com/Joshuaalbert/jaxns/tree/fee9d3d5fdc67b4b4da3bf3ba3de7e3497314e00/benchmarks/issue_317>`_
 compares fixed settings, online tuning and replay of independently learned
 settings on six problems.
 
