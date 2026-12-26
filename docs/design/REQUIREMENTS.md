@@ -409,8 +409,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-263** The performance suite crosses uniform and evidence-improving allocation with
   default slice and reflection sampling. Report separate bias and RMSE on high-dimensional
   curved, weak-mode and many-mode targets, total evaluations to an explicit uncertainty goal,
-  and warm single-process and distributed wall time for a cheap likelihood. Pair seeds within
-  each comparison and report missed goals.
+  and warm single-process and distributed wall time on those same challenging targets with
+  inexpensive likelihoods. Pair seeds across settings and runners, report missed goals and
+  show evidence and posterior errors alongside timing.
 
 ## Model And Configuration Ownership
 

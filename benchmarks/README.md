@@ -1,7 +1,8 @@
 # JAXNS performance benchmarks
 
-Use this suite to compare changes to the sampler and runners. Every problem
-runs the four combinations of `uniform` and `evidence_improving` with the
+Compare changes to the sampler and runners on three challenging 18D targets
+with inexpensive analytic likelihoods. Both the accuracy and timing suites
+run the four combinations of `uniform` and `evidence_improving` with the
 default slice sampler and `ReflectionSampler()`. Leave every other sampler and
 runner setting at its library default. For the current release that includes
 whitening for slice sampling, online step adaptation for reflection sampling,
@@ -101,10 +102,15 @@ evidence zero to the precision relevant here.
 
 ## Wall time
 
-Time a cheap normalized 6D Gaussian with width 0.12, using five paired seeds
-from 0 through 4. Run the local and distributed measurements separately on
-idle hardware. The distributed example starts two real CPU worker processes
-on one host. Choose a free port and an unused stack ID in [cpu.toml](cpu.toml).
+Time the same ridge, weak-mode and 256-mode problems with seeds 100–104,
+the first five seeds of the accuracy study. Each likelihood is inexpensive,
+so the timings expose the cost of exploring a thin contour, finding small
+components and moving between modes. Compare the evidence and posterior
+errors alongside run time. Missing a mode can make a run finish early.
+
+Run the local and distributed measurements separately on idle hardware.
+The distributed example starts two real CPU worker processes on one host.
+Choose a free port and an unused stack ID in [cpu.toml](cpu.toml).
 
 ```bash
 python -m benchmarks.run timing --output benchmarks/raw/local
@@ -118,11 +124,22 @@ python -m benchmarks.run timing --output benchmarks/raw/local
 python -m benchmarks.report benchmarks/raw/local benchmarks/raw/distributed > benchmarks/raw/timing.csv
 ```
 
+For a shorter comparison pass `--problem ridge`, `--problem weak` or
+`--problem many` to both timing commands. The report checks for identical
+seeds across the two runners for each problem. To compare all measurements
+in one CSV, pass the accuracy directory as an additional argument to
+`benchmarks.report`. The `suite` column distinguishes the two cohorts.
+
 For an exclusively allocated GPU, substitute [mixed.toml](mixed.toml) and
 set its GPU device to the allocated device. The coordinator stays on CPU.
 Both worker types use the default batch size of one. Keep each topology in
 its own report. The driver only observes the configured pool and submits
 scientific work. It never manages its lifecycle.
+
+To check for uneven work, inspect each worker's cumulative `elapsed_s`
+using `jaxns-cli --config benchmarks/cpu.toml status` before and after
+the run, while the pool is still up. For a cheap likelihood, one worker
+may finish before the coordinator can keep the other worker busy.
 
 Use the same model with a running coordinator in a user script as follows.
 
@@ -136,8 +153,9 @@ result = finished.to_result()
 
 The timer covers `run()` through synchronization of the scientific state,
 including worker registration and transport. It excludes startup, model
-validation, key construction, worker status queries, result conversion and
-plots. A separate warm-up uses seed 2147483647. If JAX reports compilation
+validation, key construction, worker status queries, result conversion,
+posterior diagnostics and any continuation to a precision goal. A separate
+warm-up uses seed 2147483647. If JAX reports compilation
 during a later run, the driver records the extra warm-up and repeats the
 same seed up to three times. Repeated compilation fails the measurement.
 The report gives median and quartiles in seconds. Compilation and warm-up

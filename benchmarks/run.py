@@ -17,11 +17,12 @@ from pathlib import Path
 import jax
 import numpy as np
 
-from benchmarks.problems import ACCURACY_PROBLEMS, posterior_error, problem
+from benchmarks.problems import PROBLEMS, posterior_error, problem
 from jaxns.constrained_sampler import ReflectionSampler
 from jaxns.core import NestedSampler
 from jaxns.distributed_core import DistributedNestedSampler
 from jaxns.model import Model
+from jaxns.results import NestedSamplerResults
 from jaxns.run_config import resolve_run_config
 from jaxns.runtime.config import load_runtime_config
 
@@ -60,15 +61,27 @@ def budgets(runner: NestedSampler | DistributedNestedSampler, mode: str) -> dict
     }
 
 
+def scores(name: str, result: NestedSamplerResults) -> dict:
+    """Check the same scientific outputs for every run, outside the timer."""
+    n = int(result.total_num_samples)
+    x = np.asarray(result.X_samples["x"][:n], dtype=float)
+    log_dp = np.asarray(result.log_dp[:n], dtype=float)
+    return {
+        "log_z": float(result.log_Z_mean),
+        "sigma": float(result.log_Z_uncert),
+        "posterior_error": posterior_error(name, x, log_dp),
+        "evals": int(result.total_num_likelihood_evaluations),
+        "stop": int(result.termination_reason),
+    }
+
+
 def accuracy(
     runner: NestedSampler, name: str, seed: int, target: float, plots: Path | None,
 ) -> dict:
     """Score run() first. Continue the same tree to measure all work to precision."""
     state = runner.run(key=jax.random.PRNGKey(seed))
     result = state.to_result()
-    n = int(result.total_num_samples)
-    x = np.asarray(result.X_samples["x"][:n], dtype=float)
-    error = posterior_error(name, x, np.asarray(result.log_dp[:n], dtype=float))
+    default = scores(name, result)
     if plots is not None:
         plots.mkdir(parents=True, exist_ok=True)
         result.plot_cornerplot(save_name=plots / "corner.png")
@@ -81,11 +94,7 @@ def accuracy(
         state = runner.resume_until_goal(state, precise)
     reached = int(state.termination_reason) == 0 and bool(state.depth_reached) and precise(state)
     return {
-        "log_z": float(result.log_Z_mean),
-        "sigma": float(result.log_Z_uncert),
-        "posterior_error": error,
-        "evals": int(result.total_num_likelihood_evaluations),
-        "stop": int(result.termination_reason),
+        **default,
         "reached": reached,
         "goal_stop": int(state.termination_reason),
         "goal_evals": int(state.total_num_likelihood_evaluations),
@@ -108,7 +117,7 @@ def workers(config: Path | None) -> list[dict]:
 
 
 def timing(
-    runner: NestedSampler | DistributedNestedSampler, config: Path | None, seed: int,
+    runner: NestedSampler | DistributedNestedSampler, name: str, config: Path | None, seed: int,
 ) -> dict:
     """Time the synchronized public run, including distributed dispatch and transport."""
     before = workers(config)
@@ -141,15 +150,13 @@ def timing(
     jax.block_until_ready(result)
     return {
         "seconds": elapsed, "compile_s": sum(compile_times), "worker_compile_s": worker_compile,
-        "log_z": float(result.log_Z_mean), "sigma": float(result.log_Z_uncert),
-        "stop": int(result.termination_reason),
-        "evals": int(result.total_num_likelihood_evaluations),
+        **scores(name, result),
     }
 
 
 def run_cell(args: argparse.Namespace, name: str, allocation: str, sampler: str) -> None:
     mode = "distributed" if args.config else "local"
-    cell = f"{name}-{mode}-{allocation}-{sampler}"
+    cell = f"{args.suite}-{name}-{mode}-{allocation}-{sampler}"
     output = args.output / f"{cell}-{args.start}.jsonl"
     if output.exists():
         raise FileExistsError(f"Choose a fresh output directory for {cell}.")
@@ -165,8 +172,8 @@ def run_cell(args: argparse.Namespace, name: str, allocation: str, sampler: str)
     pool = workers(args.config)
     header = {
         "revision": args.revision, "problem": name, "reference": case.log_z, "start": args.start,
-        "mode": mode, "allocation": allocation, "sampler": sampler,
-        "target": args.target if name != "cheap" else None, "seeds": args.seeds,
+        "suite": args.suite, "mode": mode, "allocation": allocation, "sampler": sampler,
+        "target": args.target, "seeds": args.seeds,
         "jaxns": version("jaxns"), "jax": jax.__version__, "jaxlib": jax.lib.__version__,
         "python": platform.python_version(), "machine": platform.platform(),
         "host": socket.gethostname(),
@@ -181,14 +188,14 @@ def run_cell(args: argparse.Namespace, name: str, allocation: str, sampler: str)
     args.output.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as stream:
         print(json.dumps(header, allow_nan=False), file=stream, flush=True)
-        if name == "cheap":
+        if args.suite == "timing":
             # Compile and warm this specialization separately from every measured seed.
-            warm = timing(runner, args.config, 2**31 - 1)
+            warm = timing(runner, name, args.config, 2**31 - 1)
             print(json.dumps({"warmup": warm}, allow_nan=False), file=stream, flush=True)
             print(cell, "warmup", warm, flush=True)
         for seed in range(args.start, args.start + args.seeds):
-            if name == "cheap":
-                row = timing(runner, args.config, seed)
+            if args.suite == "timing":
+                row = timing(runner, name, args.config, seed)
                 # A new capacity or worker batch shape can compile even after warm-up.
                 # Keep those attempts visible and repeat exactly the same seed.
                 for _ in range(3):
@@ -196,7 +203,7 @@ def run_cell(args: argparse.Namespace, name: str, allocation: str, sampler: str)
                         break
                     extra = {"seed": seed, "warmup": row}
                     print(json.dumps(extra, allow_nan=False), file=stream, flush=True)
-                    row = timing(runner, args.config, seed)
+                    row = timing(runner, name, args.config, seed)
                 if row["compile_s"] or row["worker_compile_s"]:
                     raise RuntimeError(f"{cell} seed {seed} did not reach steady state.")
             else:
@@ -215,37 +222,35 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=("accuracy", "timing"))
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--problem", choices=ACCURACY_PROBLEMS)
+    parser.add_argument("--problem", choices=PROBLEMS)
     parser.add_argument("--allocation", choices=ALLOCATIONS)
     parser.add_argument("--sampler", choices=SAMPLERS)
     parser.add_argument("--seeds", type=int)
-    parser.add_argument("--start", type=int, help="First seed (accuracy 100, timing 0)")
+    parser.add_argument("--start", type=int, default=100, help="First seed (default 100)")
     parser.add_argument("--target", type=float, help="Accuracy goal in nats (default 0.2)")
     parser.add_argument("--config", type=Path, help="Running coordinator TOML for timing")
     parser.add_argument("--plots", action="store_true", help="Plot the first seed per problem")
     parser.add_argument("--revision", help="Source commit for runs outside a git checkout")
     args = parser.parse_args()
-    if args.start is None:
-        args.start = 100 if args.suite == "accuracy" else 0
     if args.suite == "timing" and args.target is not None:
         parser.error("--target applies to accuracy only.")
-    if args.target is None:
+    if args.suite == "accuracy" and args.target is None:
         args.target = 0.2
     if args.seeds is None:
         args.seeds = 30 if args.suite == "accuracy" else 5
     if args.start < 0 or args.start + args.seeds > 2**31 - 1:
         parser.error("Use seeds from 0 through 2**31 - 2. The last seed is reserved for warm-up.")
-    if args.seeds <= 0 or not math.isfinite(args.target) or args.target <= 0:
-        parser.error("Seed count and uncertainty target must be positive and finite.")
+    if args.seeds <= 0:
+        parser.error("Seed count must be positive.")
+    if args.target is not None and (not math.isfinite(args.target) or args.target <= 0):
+        parser.error("Uncertainty target must be positive and finite.")
     if args.config and args.suite != "timing":
         parser.error("--config applies to distributed timing only.")
-    if args.suite == "timing" and (args.problem or args.plots):
-        parser.error("--problem and --plots apply to accuracy only.")
+    if args.suite == "timing" and args.plots:
+        parser.error("--plots applies to accuracy only.")
     if args.revision is None:
         args.revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    problems = (args.problem,) if args.problem else ACCURACY_PROBLEMS
-    if args.suite == "timing":
-        problems = ("cheap",)
+    problems = (args.problem,) if args.problem else PROBLEMS
     for name, allocation, sampler in itertools.product(
         problems,
         (args.allocation,) if args.allocation else ALLOCATIONS,

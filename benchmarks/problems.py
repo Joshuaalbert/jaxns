@@ -14,7 +14,7 @@ from jaxns.priors import Prior
 DIMENSION = 18
 MODE_AXES = 8
 WEAK_MASS = 0.05
-ACCURACY_PROBLEMS = ("ridge", "weak", "many")
+PROBLEMS = ("ridge", "weak", "many")
 
 
 @dataclass(frozen=True)
@@ -55,14 +55,10 @@ def many_modes():
     return modes + _normal(x[MODE_AXES:], 0.5, 0.07).sum()
 
 
-def cheap_gaussian():
-    return _normal(_cube(6), 0.5, 0.12).sum()
-
-
 def problem(name: str) -> Problem:
     if name == "ridge":
         return Problem(build_ridge_model(), REFERENCE_LOG_Z)
-    prior = {"weak": weak_mode, "many": many_modes, "cheap": cheap_gaussian}[name]
+    prior = {"weak": weak_mode, "many": many_modes}[name]
     return Problem(Model(prior_model=prior), 0.0)
 
 
@@ -83,4 +79,4 @@ def posterior_error(name: str, x: np.ndarray, log_dp: np.ndarray) -> float:
         flat = x[:, [1, 16, 17]]
         widths = np.sqrt(w @ (flat - w @ flat) ** 2)
         return float(np.max(np.abs(widths * math.sqrt(12) - 1)))
-    raise ValueError(f"Unknown accuracy problem {name!r}")
+    raise ValueError(f"Unknown problem {name!r}")

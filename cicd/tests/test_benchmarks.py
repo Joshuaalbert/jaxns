@@ -3,53 +3,74 @@
 import itertools
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 from scipy.integrate import quad
 
 from benchmarks.problems import (
-    ACCURACY_PROBLEMS,
     MODE_AXES,
+    PROBLEMS,
     _normal,
     posterior_error,
     problem,
 )
 from benchmarks.report import evidence_stats, read_runs, summarise
-from benchmarks.run import ALLOCATIONS, SAMPLERS, budgets, make_runner
+from benchmarks.run import ALLOCATIONS, SAMPLERS, budgets, main, make_runner
 from jaxns.constrained_sampler import ReflectionSampler
 from jaxns.runtime.config import load_runtime_config
 
 
 @pytest.mark.requirement("REQ-124", "REQ-145", "REQ-263")
+@pytest.mark.parametrize("suite,options,n", [
+    ("accuracy", [], 30),
+    ("timing", [], 5),
+    ("timing", ["--config", "benchmarks/cpu.toml"], 5),
+])
+def test_default_suites_select_the_same_difficult_targets(suite, options, n):
+    argv = ["benchmarks.run", suite, "--output", "raw", "--revision", "test", *options]
+    with patch("sys.argv", argv), patch("benchmarks.run.run_cell") as run:
+        main()
+    assert [call.args[1:] for call in run.call_args_list] == list(
+        itertools.product(PROBLEMS, ALLOCATIONS, SAMPLERS)
+    )
+    for call in run.call_args_list:
+        args = call.args[0]
+        assert args.suite == suite and args.seeds == n and args.start == 100
+        assert args.target == (.2 if suite == "accuracy" else None)
+        assert bool(args.config) == bool(options)
+
+
+@pytest.mark.requirement("REQ-124", "REQ-145", "REQ-263")
 def test_benchmark_matrix_uses_runner_defaults_and_real_worker_configs():
-    assert set(ACCURACY_PROBLEMS) == {"ridge", "weak", "many"}
+    assert set(PROBLEMS) == {"ridge", "weak", "many"}
     assert set(ALLOCATIONS) == {"uniform", "evidence_improving"}
     assert set(SAMPLERS) == {"slice", "reflection"}
-    for case in ACCURACY_PROBLEMS:
+    for case in PROBLEMS:
         assert problem(case).model.U_ndims() == 18
     root = Path(__file__).resolve().parents[2] / "benchmarks"
     for name, platforms in (("cpu", ["cpu", "cpu"]), ("mixed", ["cpu", "gpu"])):
         config = load_runtime_config(root / f"{name}.toml")
         assert [w.platform for w in config.workers] == platforms
         assert all(w.batch_size == 1 for w in config.workers)
-    model = problem("cheap").model
+    model = problem("ridge").model
     for allocation, sampler, port in itertools.product(ALLOCATIONS, SAMPLERS, (None, 5555)):
         runner = make_runner(model, allocation, sampler, port)
         assert runner.allocation_target == allocation
         assert runner.sampler == (None if sampler == "slice" else ReflectionSampler())
         assert runner.root_allocation_degree is None and runner.delta_K is None
         settings = budgets(runner, "distributed" if port else "local")
-        assert settings["roots"] == 180 and settings["phantoms"] == 0
-        assert settings["width"] == (None if port else 60)
-        assert settings["delta_K"] == (180 if port or allocation == "uniform" else 60)
+        assert settings["roots"] == 540 and settings["phantoms"] == 0
+        assert settings["width"] == (None if port else 180)
+        assert settings["delta_K"] == (540 if port or allocation == "uniform" else 180)
         assert settings["dlogZ"] == pytest.approx(np.log1p(1e-3))
 
 
 @pytest.mark.requirement("REQ-132", "REQ-263")
 def test_known_evidence_factors_and_mode_weights():
     # The priors are uniform. Each product and mixture preserves the unit integral.
-    for mean, sigma in ((0.3, .065), (.7, .055), (.25, .045), (.75, .045), (.5, .07), (.5, .12)):
+    for mean, sigma in ((0.3, .065), (.7, .055), (.25, .045), (.75, .045), (.5, .07)):
         mass, _ = quad(lambda x: np.exp(_normal(x, mean, sigma)), 0, 1)
         assert mass == pytest.approx(1.0, abs=1e-10)
     x = np.array([[0.3] * 18, [0.7] * 18])
@@ -69,8 +90,8 @@ def test_benchmark_costs_include_default_work_and_flag_missed_precision():
     with pytest.raises(ValueError, match="uncertainties"):
         evidence_stats(np.array([1.]), np.array([0.]))
 
-    header = dict(problem="ridge", mode="local", sampler="slice", allocation="uniform",
-                  reference=0., target=.2)
+    header = dict(suite="accuracy", problem="ridge", mode="local",
+                  sampler="slice", allocation="uniform", reference=0., target=.2)
     row = dict(seed=1, log_z=.1, sigma=.3, evals=40, stop=0, posterior_error=.2, peak_rss_kib=10,
                reached=True, goal_evals=80, goal_stop=0, goal_log_z=-.2, goal_sigma=.17)
     complete = summarise(header, [row], [])
@@ -86,9 +107,10 @@ def test_benchmark_costs_include_default_work_and_flag_missed_precision():
 
 @pytest.mark.requirement("REQ-124", "REQ-145", "REQ-146", "REQ-263")
 def test_timing_requires_paired_seeds_and_excludes_compilation(tmp_path):
-    header = dict(problem="cheap", mode="local", reference=0., start=0, seeds=1, cpu_affinity=[3])
+    header = dict(suite="timing", problem="ridge", mode="local", reference=0.,
+                  start=0, seeds=1, cpu_affinity=[3])
     row = dict(seed=0, log_z=.1, sigma=.3, evals=40, stop=0, peak_rss_kib=10, seconds=2.,
-               compile_s=0., worker_compile_s=0.)
+               compile_s=0., worker_compile_s=0., posterior_error=.7)
     warm = {"warmup": dict(row, seconds=10., compile_s=4.)}
     paths = []
     for allocation, sampler in itertools.product(ALLOCATIONS, SAMPLERS):
@@ -96,7 +118,9 @@ def test_timing_requires_paired_seeds_and_excludes_compilation(tmp_path):
         path = tmp_path / f"{allocation}-{sampler}.jsonl"
         path.write_text("\n".join(map(json.dumps, (case, warm, row))))
         paths.append(path)
-    assert all(r["median_s"] == 2 and r["compile_s"] == 4 for r in read_runs(paths))
+    for result in read_runs(paths):
+        assert result["median_s"] == 2 and result["compile_s"] == 4
+        assert result["posterior_rmse"] == .7 and result["rmse"] == .1
     with pytest.raises(ValueError, match="Missing"):
         read_runs(paths[:-1])
     with pytest.raises(ValueError, match="Duplicate"):
@@ -108,4 +132,35 @@ def test_timing_requires_paired_seeds_and_excludes_compilation(tmp_path):
         read_runs(paths)
     path.write_text(json.dumps(case))
     with pytest.raises(ValueError, match="incomplete"):
+        read_runs(paths)
+
+
+@pytest.mark.requirement("REQ-145", "REQ-263")
+def test_report_keeps_accuracy_separate_and_pairs_runners(tmp_path):
+    row = dict(seed=100, log_z=.1, sigma=.2, evals=40, stop=0, peak_rss_kib=10,
+               posterior_error=.4)
+    timed = dict(row, seconds=2., compile_s=0., worker_compile_s=0.)
+    goal = dict(row, reached=True, goal_evals=40, goal_stop=0, goal_log_z=.1, goal_sigma=.2)
+    paths = []
+    for allocation, sampler in itertools.product(ALLOCATIONS, SAMPLERS):
+        header = dict(problem="ridge", reference=0., start=100, cpu_affinity=[3],
+                      allocation=allocation, sampler=sampler)
+        accuracy = dict(header, suite="accuracy", mode="local", seeds=2, target=.2)
+        path = tmp_path / f"accuracy-{allocation}-{sampler}.jsonl"
+        path.write_text("\n".join(map(json.dumps, (accuracy, goal, dict(goal, seed=101)))))
+        paths.append(path)
+        for mode in ("local", "distributed"):
+            timing = dict(header, suite="timing", mode=mode, seeds=1)
+            path = tmp_path / f"timing-{mode}-{allocation}-{sampler}.jsonl"
+            path.write_text("\n".join(map(json.dumps, (timing, {"warmup": timed}, timed))))
+            paths.append(path)
+    results = read_runs(paths)
+    assert len(results) == 12
+    assert all(r["n"] == (2 if r["suite"] == "accuracy" else 1) for r in results)
+    # Internally consistent distributed seeds still have to match the local cohort.
+    for path in tmp_path.glob("timing-distributed-*.jsonl"):
+        header, warm, timed = map(json.loads, path.read_text().splitlines())
+        header["start"] = timed["seed"] = 101
+        path.write_text("\n".join(map(json.dumps, (header, warm, timed))))
+    with pytest.raises(ValueError, match="Unmatched seeds"):
         read_runs(paths)

@@ -29,13 +29,22 @@ def summarise(header: dict, rows: list[dict], warmups: list[dict]) -> dict:
     values = {key: np.array([row[key] for row in rows]) for key in rows[0]}
     reference = header["reference"]
     result = {
-        "problem": header["problem"], "mode": header["mode"], "allocation": header["allocation"],
+        "suite": header["suite"], "problem": header["problem"], "mode": header["mode"],
+        "allocation": header["allocation"],
         "sampler": header["sampler"], "n": len(rows), "first_seed": min(values["seed"]),
         "last_seed": max(values["seed"]), "hard_stops": np.count_nonzero(values["stop"]),
         **evidence_stats(values["log_z"] - reference, values["sigma"]),
+        "posterior_rmse": np.sqrt(np.mean(values["posterior_error"]**2)),
         "mean_evals": np.mean(values["evals"]), "peak_rss_kib": max(values["peak_rss_kib"]),
     }
-    if header["problem"] == "cheap":
+    if header["problem"] == "weak":
+        # Report both tails. Overweighting a rare mode can hide many losses in the mean.
+        from benchmarks.problems import WEAK_MASS
+
+        mass = values["posterior_error"] + WEAK_MASS
+        result.update(mean_mass=np.mean(mass), below_tenth=np.sum(mass < WEAK_MASS / 10),
+                      above_half=np.sum(mass > 0.5))
+    if header["suite"] == "timing":
         if not warmups or np.any(values["compile_s"]) or np.any(values["worker_compile_s"]):
             raise ValueError("Timing requires a warm-up and compilation-free measured runs.")
         q1, median, q3 = np.percentile(values["seconds"], [25, 50, 75])
@@ -52,17 +61,9 @@ def summarise(header: dict, rows: list[dict], warmups: list[dict]) -> dict:
         if np.any(hit & ((values["goal_stop"] != 0) | (values["goal_sigma"] > header["target"]))):
             raise ValueError("Invalid goal success.")
         result.update(
-            posterior_rmse=np.sqrt(np.mean(values["posterior_error"]**2)),
             target=header["target"], reached=np.sum(hit),
             mean_spent_evals=np.mean(values["goal_evals"]),
         )
-        if header["problem"] == "weak":
-            # Report both tails. Overweighting a rare mode can hide many losses in the mean.
-            from benchmarks.problems import WEAK_MASS
-
-            mass = values["posterior_error"] + WEAK_MASS
-            result.update(mean_mass=np.mean(mass), below_tenth=np.sum(mass < WEAK_MASS / 10),
-                          above_half=np.sum(mass > 0.5))
         # An incomplete cohort must not look cheaper by silently dropping expensive seeds.
         if np.all(hit):
             result["evals_to_target"] = np.mean(values["goal_evals"])
@@ -82,7 +83,7 @@ def read_runs(paths: list[Path]) -> list[dict]:
         with path.open(encoding="utf-8") as stream:
             header = json.loads(next(stream))
             records = [json.loads(line) for line in stream]
-        cell = tuple(header[k] for k in ("problem", "mode", "allocation", "sampler"))
+        cell = tuple(header[k] for k in ("suite", "problem", "mode", "allocation", "sampler"))
         rows = [r for r in records if "warmup" not in r]
         start, count = header.pop("start"), header.pop("seeds")
         if not rows or [r["seed"] for r in rows] != list(range(start, start + count)):
@@ -98,6 +99,7 @@ def read_runs(paths: list[Path]) -> list[dict]:
     if not groups:
         raise ValueError("No benchmark records found.")
     comparisons = {}
+    paired_seeds = {}
     output = []
     for cell, rows in sorted(groups.items()):
         header = headers[cell]
@@ -108,14 +110,18 @@ def read_runs(paths: list[Path]) -> list[dict]:
         shared = {k: v for k, v in header.items() if k not in (
             "sampler", "allocation", "kernel", "delta_K",
         )}
-        if comparisons.setdefault(cell[:2], (seeds, shared)) != (seeds, shared):
-            raise ValueError(f"Unmatched seeds or settings for {cell[:2]}.")
+        # The two runners may use different hardware and budgets. Match their
+        # seeds, while allowing accuracy to use a larger cohort than timing.
+        if paired_seeds.setdefault(cell[:2], seeds) != seeds:
+            raise ValueError(f"Unmatched seeds for {cell[:2]}.")
+        if comparisons.setdefault(cell[:3], shared) != shared:
+            raise ValueError(f"Unmatched settings for {cell[:3]}.")
         result = summarise(header, rows, warmups[cell])
         result.update(header)
         output.append(result)
     expected = set(itertools.product(("uniform", "evidence_improving"), ("slice", "reflection")))
     for case in comparisons:
-        if {cell[2:] for cell in groups if cell[:2] == case} != expected:
+        if {cell[3:] for cell in groups if cell[:3] == case} != expected:
             raise ValueError(f"Missing a sampler/allocation setting for {case}.")
     return output
 
