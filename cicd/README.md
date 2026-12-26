@@ -3,8 +3,8 @@
 The [requirements catalog](../docs/design/REQUIREMENTS.md) contains the scientific and engineering contracts. Mark each unit test with one or more stable IDs.
 
 ```python
-@pytest.mark.requirement("REQ-102", "REQ-103")
-def test_whitened_donor_directions():
+@pytest.mark.requirement("REQ-102")
+def test_whitened_slice_directions():
     ...
 ```
 

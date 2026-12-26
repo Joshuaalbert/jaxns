@@ -37,8 +37,7 @@ repeat mistakes specific to this project. Keep learnings compact.
   not change the logical allocation round or stopping point.
 - Freeze the observed peak and contour direction geometry before each constrained chain.
   Hessian direction selection depends on position and needs the reverse angular density.
-  Differential donors must exclude the selected seed and satisfy its actual parent contour.
-  A fitted covariance must also exclude the seed. On a flat cube a pooled small-sample
+  A fitted covariance must exclude the seed. On a flat cube a pooled small-sample
   fit biased one-step variance inward. Fit the direction factor on the opposite group
   of row identities and keep the assignment fixed until the next e-fold.
 - A bounded recent-sample reservoir is appropriate only while one frozen

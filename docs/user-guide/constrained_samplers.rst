@@ -16,8 +16,8 @@ controls where the runner requests replacements.
        allocation_target={"uniform": 1, "evidence_improving": 2, "posterior_improving": 1},
    )
 
-Whitened and differential slice directions
-------------------------------------------
+Whitened slice directions
+-------------------------
 
 The default sampler takes five times the cube dimension in full-chord slice
 transitions per replacement. For a nonperiodic multidimensional model the
@@ -44,18 +44,8 @@ isotropic reference in any dimension.
 
 The group assignment and both factors stay fixed during a chain. Successive
 replacements can still share ancestry, so assess evidence coverage across
-independent runs.
-
-Set ``differential_probability=0.25``, for example, to draw a quarter of the
-directions from differences of two distinct points. Each refresh takes a
-uniform subset of up to 32 classic points. Each chain excludes its seed and
-requires both donors to be alive at its own parent contour. With fewer than two
-eligible points or a zero difference it uses a whitened Gaussian direction.
-The remaining Gaussian moves provide directions outside the span of the donor
-pool. A point pair supplies a straight secant. A long secant can still cut
-across a curved ridge. This option is available for nonperiodic multidimensional
-cubes. See the `PolyChord whitening method <https://arxiv.org/abs/1506.00171>`_
-and `Buchner's comparison of nested sampling step samplers <https://arxiv.org/abs/2211.09426>`_.
+independent runs. See the
+`PolyChord whitening method <https://arxiv.org/abs/1506.00171>`_.
 
 Exact Hessian directions
 ------------------------
@@ -174,8 +164,14 @@ and without tuning and check mode weights when possible. The
 compares fixed settings, online tuning and replay of independently learned
 settings on six problems.
 
-Migration from fitted GMM directions
-------------------------------------
+Migrating from earlier direction options
+----------------------------------------
+
+Remove ``differential_probability`` from calls to ``UniDimSliceSampler``.
+Pair differences did not reliably improve exploration of the
+`sinusoidal ridge <https://github.com/Joshuaalbert/jaxns/issues/321>`_.
+Finish runs saved with the old sampler or direction state using the version
+that created the checkpoint, even if the probability was zero.
 
 Choose the direction law on the sampler. Remove calls to
 ``state.fit_gmm_directions()``, ``state.iso_directions()`` and

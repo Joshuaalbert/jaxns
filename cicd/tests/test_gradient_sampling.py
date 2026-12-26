@@ -19,7 +19,6 @@ from jaxns.samples import SeedPoint
 from jaxns.sampling.covariance import (
     DirectionContext,
     empty_covariance,
-    population_direction,
     refresh_covariance,
 )
 from jaxns.sampling.gradient import (
@@ -202,16 +201,14 @@ def test_whitening_uses_strict_classics_and_freezes_until_efold():
             0.01,
         )
 
-    first = refresh(empty_covariance(2, 32), 1.0, -2.0)
+    first = refresh(empty_covariance(2), 1.0, -2.0)
     # Either seed has at most one independent fitting point. An isotropic
     # law prevents the line between these two points from defining its step.
     for seed_id in (-1, 2, 3):
         np.testing.assert_array_equal(first.context.cholesky_for_seed(seed_id), np.eye(2))
     np.testing.assert_allclose(first.mean, np.mean(points[2:4], axis=0))
     assert int(first.num_points) == 2
-    np.testing.assert_array_equal(
-        np.sort(first.context.donor_ids[first.context.donor_ids >= 0]), [2, 3]
-    )
+    np.testing.assert_array_equal(first.context.fit_key, random.split(random.PRNGKey(1))[0])
     assert int(refresh(first, 2.0, -2.99).num_updates) == 1
     assert int(refresh(first, 2.0, -3.0).num_updates) == 2
 
@@ -226,7 +223,7 @@ def test_fitted_directions_exclude_their_own_seed_and_preserve_cube_variance():
         log_likelihoods=(1.0,) * count, log_L_constraints=(-np.inf,) * count,
         out_degree=(0,) * count, root_out_degree=count,
     )
-    initial = empty_covariance(dimension, 0)
+    initial = empty_covariance(dimension)
     sampler = UniDimSliceSampler(1)
 
     def transition(points, key):
@@ -235,7 +232,7 @@ def test_fitted_directions_exclude_their_own_seed_and_preserve_cube_variance():
             initial, fit_key, dataclasses.replace(state.samples, U_samples=points),
             count, jnp.array(0.0), jnp.array(-1.0), 1.0, 0.01,
         )
-        direction = sampler.slice_direction(direction_key, TreeField(points[0]), fit.context, 0, 0.0)
+        direction = sampler.slice_direction(direction_key, TreeField(points[0]), fit.context, 0)
         candidate, _, _ = _new_proposal(
             displacement_key, TreeField(points[0]), direction, jnp.array(0.0),
             lambda u: jnp.asarray(1.0),
@@ -255,29 +252,16 @@ def test_fitted_directions_exclude_their_own_seed_and_preserve_cube_variance():
     )
 
 
-@pytest.mark.requirement("REQ-103")
-def test_differential_chords_use_two_distinct_eligible_other_points():
-    context = DirectionContext(
-        cholesky=jnp.eye(2),
-        donors=jnp.asarray([[0.2, 0.1], [0.2, 0.7], [0.4, 0.4], [0.6, 0.4], [0.9, 0.9]]),
-        donor_ids=jnp.arange(5),
-        donor_birth=jnp.asarray([-1.0, 1.0, -1.0, -1.0, 1.5]),
-        donor_log_l=jnp.asarray([2.0, 3.0, 1.0, 3.0, 2.0]),
-    )
-    # Excluding seed 3, the tie at 1, and row 4 born above 1 leaves donors 0,1.
-    direction = jax.vmap(
-        lambda key: (
-            population_direction(
-                key,
-                TreeField(jnp.ones(2)),
-                context,
-                3,
-                1.0,
-                1.0,
-            ).tree
-        )
-    )(random.split(random.PRNGKey(120), 100))
-    np.testing.assert_allclose(np.abs(direction), np.tile([0.0, 1.0], (100, 1)))
+@pytest.mark.requirement("REQ-102")
+def test_whitened_direction_normalises_after_applying_the_frozen_factor():
+    sampler = UniDimSliceSampler(1)
+    key = random.PRNGKey(120)
+    factor = jnp.array([[0.25, 0.0], [0.4, 0.1]])
+    context = DirectionContext(cholesky=factor)
+    point = TreeField(jnp.array([0.3, 0.5]))
+    direction = sampler.slice_direction(key, point, context, seed_id=0)
+    transformed = factor @ random.normal(key, (2,), dtype=point.tree.dtype)
+    np.testing.assert_allclose(direction.tree, transformed / jnp.linalg.norm(transformed))
 
 
 @pytest.mark.requirement("REQ-094")
@@ -365,7 +349,7 @@ def test_legacy_state_loads_without_reactivating_fitted_directions():
     # An experimental pooled covariance has no independent fitting group.
     # Resume discards that fit while keeping the tree used for the next one.
     fit = dataclasses.replace(
-        empty_covariance(2, 0), context=DirectionContext(cholesky=2 * jnp.eye(2)),
+        empty_covariance(2), context=DirectionContext(cholesky=2 * jnp.eye(2)),
         num_updates=jnp.array(1),
     )
     saved = pickle.loads(pickle.dumps(dataclasses.replace(state, covariance_data=fit)))

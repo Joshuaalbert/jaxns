@@ -64,18 +64,19 @@ def _initialise_slice_chains(
     num_slices = sampler.num_slices
     num_phantom = sampler.num_phantom()
 
-    def draw_direction_stream(key, seed_u, seed_id, contour):
-        # Match the scalar chain's existing keys. Isotropic directions depend
-        # only on shape, so they can be prepared before evaluating proposals.
+    def draw_direction_stream(key, seed_u, seed_id):
+        # Match the scalar chain's keys. The direction law is frozen for this
+        # seed, so the whole stream can be drawn before evaluating proposals.
+        template = TreeField(seed_u)
         direction_key, sample_key = random.split(key, 2)
-        initial = sampler.slice_direction(direction_key, TreeField(seed_u), request.directions, seed_id, contour).tree
+        initial = sampler.slice_direction(direction_key, template, request.directions, seed_id).tree
         sample_key, initial_key = random.split(sample_key, 2)
         later_keys = random.split(sample_key, num_slices - 1)
         transition_keys = jnp.concatenate([initial_key[None], later_keys])
 
         def next_direction(unused, transition_key):
             after_key = _slice_keys(transition_key, sampler._periodic)[-1]
-            return None, sampler.slice_direction(after_key, TreeField(seed_u), request.directions, seed_id, contour).tree
+            return None, sampler.slice_direction(after_key, template, request.directions, seed_id).tree
 
         # Scanning keeps scalar floating-point reduction order on difficult
         # contours. Batching over transitions could change the accepted chord.
@@ -87,7 +88,7 @@ def _initialise_slice_chains(
         return directions, transition_keys
 
     directions, transition_keys = jax.vmap(draw_direction_stream)(
-        request.keys, request.seed_points.U0, request.seed_id_array(), request.log_L_constraints,
+        request.keys, request.seed_points.U0, request.seed_id_array(),
     )
 
     def initialise_one(

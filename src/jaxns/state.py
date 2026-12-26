@@ -119,8 +119,6 @@ class State(PureDataclassPytree):
             # The experimental single-factor fit included the chain's own seed.
             # Refit on the next dispatch while preserving the previous race.
             return dataclasses.replace(self, covariance_data=desired)
-        if (desired.context.donors is None) != (self.covariance_data.context.donors is None):
-            return dataclasses.replace(self, covariance_data=desired)
         return self
 
     def merge(self, other: 'State') -> 'State':

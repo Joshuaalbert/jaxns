@@ -265,8 +265,8 @@ class SupervisorClient:
                     "batch_size controls vmap grouping."
                 )
             task_ids.append(task_id)
-            # A worker can share one factor or peak only across identical
-            # direction laws. Per-lane seeds and donor exclusions are batched.
+            # A worker shares frozen factors or a peak across the batch.
+            # Each lane keeps its own seed and selects its factor by seed ID.
             groups.append(SAMPLE if request.directions is None else hashlib.sha256(
                 pickle.dumps(request.directions, protocol=pickle.HIGHEST_PROTOCOL),
             ).hexdigest())
