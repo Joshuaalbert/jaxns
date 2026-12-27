@@ -142,7 +142,7 @@ def timing(
 
     after = workers(config)
     for old, new in zip(before, after, strict=True):
-        for field in ("worker_id", "process_id", "batch_size"):
+        for field in ("worker_id", "process_id", "batch_size", "likelihood_batch_size"):
             if old[field] != new[field]:
                 raise RuntimeError("Worker pool changed during the run.")
     worker_compile = sum(w["compile_s"] for w in after) - sum(w["compile_s"] for w in before)
@@ -182,7 +182,7 @@ def run_cell(args: argparse.Namespace, name: str, allocation: str, sampler: str)
         "cpu_affinity": sorted(os.sched_getaffinity(0)) if sys.platform == "linux" else None,
         "xla_flags": os.environ.get("XLA_FLAGS", ""), "x64": jax.config.x64_enabled,
         "cube_dtype": str(jax.tree.leaves(model.sample_U(jax.random.PRNGKey(0)))[0].dtype),
-        "workers": [{k: w[k] for k in ("worker_id", "platform", "device", "batch_size")}
+        "workers": [{k: w[k] for k in ("worker_id", "platform", "device", "batch_size", "likelihood_batch_size")}
                     for w in pool],
         **budgets(runner, mode),
     }

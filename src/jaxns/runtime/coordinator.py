@@ -91,15 +91,18 @@ class WorkerRecord:
         "exit_code",
         "identity",
         "instance_id",
+        "interval_s",
         "last_heartbeat_s",
         "lease_generation",
         "lease_id",
         "log_file",
         "node_id",
+        "partial_results",
         "peak_rss_kib",
         "platform",
         "process",
         "ready",
+        "refilled_lanes",
         "registered",
         "reported_process_id",
         "restart_at_s",
@@ -143,6 +146,9 @@ class WorkerRecord:
         self.task: tuple[tuple[str, int], ...] | None = None
         self.assignment_id = ""
         self.started_s = 0.0
+        self.interval_s = 0.0
+        self.partial_results = 0
+        self.refilled_lanes = 0
         self.last_heartbeat_s = 0.0
         self.platform = ""
         self.device = ""
@@ -167,6 +173,7 @@ class TaskRecord:
         "queued_s",
         "result_header",
         "result_payload",
+        "started_s",
         "state",
         "task_id",
         "worker",
@@ -187,6 +194,7 @@ class TaskRecord:
         self.fingerprint = fingerprint
         self.payload = payload
         self.queued_s = time.monotonic()
+        self.started_s = 0.0
         self.state = "queued"
         self.worker: bytes | None = None
         self.result_header = b""
@@ -488,10 +496,14 @@ class Supervisor:
         configured_device = _string_field(header, "configured_device")
         instance_id = _string_field(header, "instance_id")
         batch_size = _integer_field(header, "batch_size")
+        size = header.get("likelihood_batch_size", batch_size)
+        if type(size) is not int or size < 1:
+            raise ValueError("Invalid worker likelihood batch size.")
         config = WorkerConfig(
             platform=configured_platform,
             device=configured_device,
             batch_size=batch_size,
+            likelihood_batch_size=size,
         )
         if worker_id != f"{node_id}/{worker_name(config)}":
             raise ValueError("Worker identity fields are inconsistent.")
@@ -528,7 +540,10 @@ class Supervisor:
             self.worker_ids[worker_id] = identity
         elif worker.instance_id != instance_id:
             raise ValueError("Configured worker started with an unexpected instance.")
-        if worker.config.batch_size != batch_size:
+        if (
+            worker.config.batch_size != batch_size
+            or (worker.config.likelihood_batch_size or batch_size) != size
+        ):
             raise ValueError("Worker reported a different batch capacity.")
         worker.router = router
         worker.platform = _string_field(header, "platform")
@@ -926,28 +941,60 @@ class Supervisor:
             if selected is None:
                 continue
             session, tasks = selected
-            assignment_id = uuid4().hex
-            worker.task = tuple(
-                (session.session_id, task.task_id) for task in tasks
-            )
-            worker.assignment_id = assignment_id
-            worker.started_s = time.monotonic()
-            for task in tasks:
-                task.state = "running"
-                task.worker = worker.identity
-            self._send(
-                worker.identity,
-                encode_header(
-                    TASK,
-                    session_id=session.session_id,
-                    task_ids=[task.task_id for task in tasks],
-                    operation=tasks[0].operation,
-                    assignment_id=assignment_id,
-                    lease_id=worker.lease_id,
-                ),
-                *[task.payload for task in tasks],
-                router=worker.router,
-            )
+            self._assign(worker, session, tasks, ())
+
+    def _assign(
+            self, worker: WorkerRecord, session: SessionRecord,
+            tasks: tuple[TaskRecord, ...], retained: tuple[int, ...],
+    ) -> None:
+        """Rotate the assignment token, sending payloads only for new slots."""
+        ids = retained + tuple(task.task_id for task in tasks)
+        worker.task = tuple((session.session_id, task_id) for task_id in ids)
+        worker.assignment_id = uuid4().hex
+        worker.interval_s = time.monotonic()
+        for task in tasks:
+            task.state = "running"
+            task.worker = worker.identity
+            task.started_s = worker.interval_s
+        # Refills must never extend the deadline on a stuck resident chain.
+        worker.started_s = min(session.tasks[i].started_s for i in ids)
+        self._send(
+            worker.identity,
+            encode_header(
+                TASK,
+                session_id=session.session_id,
+                task_ids=ids,
+                retained=len(retained),
+                operation=session.tasks[ids[0]].operation,
+                assignment_id=worker.assignment_id,
+                lease_id=worker.lease_id,
+            ),
+            *([task.payload for task in tasks] or [b""]),
+            router=worker.router,
+        )
+
+    def _resume(
+            self, worker: WorkerRecord, session: SessionRecord, retained: tuple[int, ...],
+    ) -> None:
+        # Drain this residency when another run needs the device. The next
+        # assignment then goes through normal round-robin session selection.
+        other_waiting = any(
+            other != session.session_id and self.sessions[other].queue
+            for other in worker.registered if other in self.sessions
+        )
+        first = session.tasks[retained[0]]
+        refill = []
+        if not worker.draining and not other_waiting:
+            while session.queue and len(retained) + len(refill) < worker.config.batch_size:
+                task = session.tasks[session.queue[0]]
+                if task.operation != first.operation or task.batch_group != first.batch_group:
+                    break
+                session.queue.popleft()
+                if task.state == "queued":
+                    refill.append(task)
+        worker.refilled_lanes += len(refill)
+        worker.partial_results += 1
+        self._assign(worker, session, tuple(refill), retained)
 
     def _next_tasks(
             self,
@@ -1008,7 +1055,9 @@ class Supervisor:
         if (
             expected is None
             or assignment_id != worker.assignment_id
-            or [task_id for _, task_id in expected] != task_ids
+            or header.get("session_id") != expected[0][0]
+            or len(set(task_ids)) != len(task_ids)
+            or not set(task_ids).issubset(task_id for _, task_id in expected)
         ):
             logger.warning("Ignoring late assignment %s from %s", assignment_id, worker.worker_id)
             return
@@ -1017,7 +1066,7 @@ class Supervisor:
         # Both ends of this interval use the coordinator's clock. Subtracting
         # worker elapsed time estimates transport plus queueing, including any
         # delay before the event loop handled the returned frames.
-        worker.assignment_s += time.monotonic() - worker.started_s
+        worker.assignment_s += time.monotonic() - worker.interval_s
         worker.assignments += 1
         worker.execution_s += float(header.get("execution_s", 0.0))
         session_id = expected[0][0]
@@ -1030,9 +1079,8 @@ class Supervisor:
             # Successful replay uses the assignment ID and its sibling
             # payloads. Only failures need a stored per-task header.
             task.result_payload = payload
-        # A worker's lanes already synchronize inside one compiled vmap. Send
-        # that assignment to the scientific process atomically so result byte
-        # size cannot change which subset is committed and refilled together.
+        # The client commits a deterministic prefix. Forward every completed
+        # subset now, preserving its replay identity until acknowledgement.
         self._send(
             session.client,
             encode_header(
@@ -1046,17 +1094,28 @@ class Supervisor:
             ),
             *payloads,
         )
-        worker.task = None
-        worker.assignment_id = ""
-        worker.started_s = 0.0
         worker.peak_rss_kib = int(header.get("peak_rss_kib", 0))
         worker.compile_s += float(header.get("compile_s", 0.0))
         worker.elapsed_s += float(header.get("elapsed_s", 0.0))
+
+        finished = set(task_ids)
+        retained = tuple(i for _, i in expected if i not in finished)
+        if retained:
+            self._resume(worker, session, retained)
+        else:
+            worker.task = None
+            worker.assignment_id = ""
+            worker.started_s = 0.0
 
     def _worker_error(self, worker: WorkerRecord, header: dict[str, object]) -> None:
         task_ids = header.get("task_ids")
         session_id = header.get("session_id")
         if type(session_id) is str and type(task_ids) is list:
+            if (
+                worker.task is None or header.get("assignment_id") != worker.assignment_id
+                or worker.task != tuple((session_id, i) for i in task_ids)
+            ):
+                return
             session = self.sessions.get(session_id)
             if session is not None:
                 for task_id in task_ids:
@@ -1326,6 +1385,9 @@ class Supervisor:
             "platform": worker.platform,
             "device": worker.device,
             "batch_size": worker.config.batch_size,
+            "likelihood_batch_size": worker.config.likelihood_batch_size or worker.config.batch_size,
+            "partial_results": worker.partial_results,
+            "refilled_lanes": worker.refilled_lanes,
             "process_id": (
                 worker.reported_process_id
                 if worker.process is None

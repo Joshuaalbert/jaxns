@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import dataclasses
 import importlib.metadata
 import os
 import pickle
@@ -31,6 +32,7 @@ def _run(
     import cloudpickle
     import jax
     import jax.numpy as jnp
+    import numpy as np
     import zmq
 
     from jaxns.runtime.config import load_runtime_config
@@ -50,6 +52,7 @@ def _run(
         decode_header,
         encode_header,
     )
+    from jaxns.runtime.resident import ResidentProgram, Residents
     from jaxns.samples import SeedPoint
     from jaxns.sampling.batching import (
         evaluate_request,
@@ -63,6 +66,9 @@ def _run(
     config = load_runtime_config(config_path)
     name = f"{platform}-{configured_device}"
     worker_id = f"{config.node_id}/{name}"
+    spec = next(w for w in config.workers
+                if w.platform == platform and w.device == configured_device)
+    size = spec.likelihood_batch_size or batch_size
 
     def make_sample_program(registered):
         def sample_program(request):
@@ -72,6 +78,7 @@ def _run(
                 model=registered.model,
                 args=registered.args,
                 params=registered.params,
+                likelihood_batch_size=size,
             )
 
         return sample_program
@@ -83,14 +90,18 @@ def _run(
                 request,
                 args=registered.args,
                 params=registered.params,
+                likelihood_batch_size=size,
             )
 
         return likelihood_program
 
     class Program:
-        __slots__ = ("compiled", "programs")
+        __slots__ = ("compiled", "programs", "stream")
 
         def __init__(self, registered):
+            self.stream = None
+            if batch_size > 1 and registered.sampler._continuation() is not None:
+                self.stream = ResidentProgram(registered, size)
             self.programs = {
                 SAMPLE: jax.jit(make_sample_program(registered)),
                 EVALUATE: jax.jit(make_likelihood_program(registered)),
@@ -123,6 +134,7 @@ def _run(
             configured_device=configured_device,
             instance_id=instance_id,
             batch_size=batch_size,
+            likelihood_batch_size=size,
             platform=jax.default_backend(),
             device=str(device),
             process_id=os.getpid(),
@@ -170,6 +182,7 @@ def _run(
     )
     heartbeat.start()
 
+    residents = None
     programs: dict[str, Program] = {}
     cache: collections.OrderedDict[str, Program] = collections.OrderedDict()
     try:
@@ -250,64 +263,72 @@ def _run(
                     raise ValueError(
                         f"Worker capacity is {batch_size}, received {len(task_ids)} tasks."
                     )
-                if len(payloads) != len(task_ids):
+                retained = _integer_field(header, "retained")
+                if retained < 0 or retained > len(task_ids):
+                    raise ValueError("Invalid number of retained lanes.")
+                if retained == len(task_ids) and payloads == [b""]:
+                    payloads = []
+                if len(payloads) != len(task_ids) - retained:
                     raise ValueError("Worker task IDs and payloads have different lengths.")
                 requests = [pickle.loads(payload) for payload in payloads]
-                if operation == SAMPLE:
-                    request = _combine_requests(
-                        requests,
-                        ConstrainedSampleRequest,
-                        SeedPoint,
-                        jnp,
-                        jax,
-                    )
-                elif operation == EVALUATE:
-                    request = _combine_likelihood_requests(
-                        requests,
-                        LikelihoodRequest,
-                        jnp,
-                        jax,
-                    )
-                else:
-                    raise ValueError(
-                        f"Worker received unsupported operation {operation!r}."
-                    )
                 record = programs[session_id]
                 width = len(task_ids)
+                indices = list(range(width))
+                result_ids = task_ids
                 with jax.default_device(device):
-                    compiled = record.compiled[operation].get(width)
-                    if compiled is None:
-                        compile_started = time.perf_counter()
-                        compiled = record.programs[operation].lower(
-                            request
-                        ).compile()
-                        compile_s = time.perf_counter() - compile_started
-                        record.compiled[operation][width] = compiled
-                    # Time through device_get so asynchronous compute and
-                    # transfers are charged to execution, not serialization.
-                    execution_start = time.perf_counter()
-                    batch = jax.device_get(compiled(request))
-                    execution_s = time.perf_counter() - execution_start
+                    if retained or (
+                        operation == SAMPLE and record.stream is not None
+                        and width > 1 and not requests[0].from_root[0]
+                    ):
+                        if not retained:
+                            residents = Residents(session_id, batch_size)
+                        if residents is None or residents.session_id != session_id:
+                            raise ValueError("Invalid resident session.")
+                        rows, valid, incoming = residents.admit(task_ids, retained, requests)
+                        request = _combine_requests(
+                            rows, ConstrainedSampleRequest, SeedPoint, np, jax,
+                        )
+                        request = dataclasses.replace(request, valid=valid)
+                        residents.state, done, batch, compile_s, execution_s = record.stream.step(
+                            request, residents.state, incoming,
+                        )
+                        result_ids, indices = residents.release(done)
+                        if len(result_ids) == width:
+                            residents = None
+                    else:
+                        if operation == SAMPLE:
+                            request = _combine_requests(
+                                requests, ConstrainedSampleRequest, SeedPoint, np, jax,
+                            )
+                        elif operation == EVALUATE:
+                            request = _combine_likelihood_requests(requests, LikelihoodRequest, np, jax)
+                        else:
+                            raise ValueError(f"Worker received unsupported operation {operation!r}.")
+                        compiled = record.compiled[operation].get(width)
+                        if compiled is None:
+                            compile_started = time.perf_counter()
+                            compiled = record.programs[operation].lower(request).compile()
+                            compile_s = time.perf_counter() - compile_started
+                            record.compiled[operation][width] = compiled
+                        execution_start = time.perf_counter()
+                        batch = jax.device_get(compiled(request))
+                        execution_s = time.perf_counter() - execution_start
                 if not alive.is_set():
                     return
-                if width == 1:
+                if batch.log_likelihoods.shape[0] == 1:
                     results = [pickle.dumps(batch, protocol=pickle.HIGHEST_PROTOCOL)]
                 else:
                     results = [
                         pickle.dumps(
-                            jax.tree.map(
-                                lambda value, index=index: value[index:index + 1],
-                                batch,
-                            ),
+                            jax.tree.map(lambda x, i=i: x[i:i + 1], batch),
                             protocol=pickle.HIGHEST_PROTOCOL,
-                        )
-                        for index in range(width)
+                        ) for i in indices
                     ]
                 socket.send_multipart([
                     encode_header(
                         RESULT,
                         session_id=session_id,
-                        task_ids=task_ids,
+                        task_ids=result_ids,
                         assignment_id=assignment_id,
                         worker_id=worker_id,
                         lease_id=lease_id,
@@ -425,7 +446,7 @@ def _fence_process(
     os.kill(os.getpid(), signal.SIGTERM)
 
 
-def _combine_requests(requests, request_type, seed_type, jnp, jax):
+def _combine_requests(requests, request_type, seed_type, arrays, jax):
     """Stack compatible scalar logical threads into one device call."""
     if len(requests) == 1 and requests[0].seed_ids is not None:
         # Host requests already carry the length-one axis. Preserve the
@@ -434,12 +455,17 @@ def _combine_requests(requests, request_type, seed_type, jnp, jax):
         return requests[0]
 
     def concatenate(*values):
-        return jnp.concatenate(values, axis=0)
+        return arrays.concatenate(values, axis=0)
 
+    # Ordinary wire leaves already live on the host. Stack them before
+    # transfer to avoid a device dispatch per leaf for each partial reply.
+    # Typed JAX keys have no NumPy representation.
+    keys = [r.keys for r in requests]
+    stack_keys = jax.numpy if jax.dtypes.issubdtype(keys[0].dtype, jax.dtypes.prng_key) else arrays
     return request_type(
         directions=requests[0].directions,
         seed_ids=concatenate(*(request.seed_id_array() for request in requests)),
-        keys=concatenate(*(request.keys for request in requests)),
+        keys=stack_keys.concatenate(keys, axis=0),
         valid=concatenate(*(request.valid for request in requests)),
         from_root=concatenate(*(request.from_root for request in requests)),
         log_L_constraints=concatenate(*(
@@ -457,13 +483,13 @@ def _combine_requests(requests, request_type, seed_type, jnp, jax):
     )
 
 
-def _combine_likelihood_requests(requests, request_type, jnp, jax):
+def _combine_likelihood_requests(requests, request_type, arrays, jax):
     """Stack scalar prior-space points for one worker likelihood call."""
     if len(requests) == 1:
         return requests[0]
 
     def concatenate(*values):
-        return jnp.concatenate(values, axis=0)
+        return arrays.concatenate(values, axis=0)
 
     return request_type(
         U_samples=jax.tree.map(

@@ -633,10 +633,9 @@ class DistributedNestedSampler:
 
     Distributed allocation has no shell width. One pending task represents one
     logical lineage thread, and idle pool lanes are continuously filled from
-    currently known allocation gaps. A worker's ``batch_size`` is a private
-    device-execution choice used to combine compatible tasks and batch their
-    ready likelihood proposals while each constrained chain continues
-    independently.
+    currently known allocation gaps. Each worker sets ``batch_size`` for
+    resident chains and ``likelihood_batch_size`` for simultaneous model
+    calls. Finished chains return early and commit in task order.
 
     Args:
         model: Scientific prior and scalar log-likelihood model.
@@ -1312,11 +1311,7 @@ class DistributedNestedSampler:
             *,
             config: ResolvedRunConfig,
     ) -> DistributedState:
-        completed_tasks: dict[
-            int,
-            tuple[ConstrainedSampleBatch, int],
-        ] = {}
-        next_completion_group = 0
+        completed_tasks: dict[int, ConstrainedSampleBatch] = {}
         started_s = time.monotonic() if self.verbose else 0.0
         iteration_started_s = started_s
         previous_count = int(distributed.state.num_samples) if self.verbose else 0
@@ -1359,87 +1354,52 @@ class DistributedNestedSampler:
                     config=config,
                 )
                 if distributed.pending:
-                    # Sampling completion is asynchronous, but scientific commits
-                    # follow task identity. Runtime latency (including the extra
-                    # bytes produced by phantom collection) must not choose a
-                    # different race tree for the same assigned random stream.
-                    pending = min(
-                        distributed.pending,
-                        key=lambda task: task.task_id,
-                    )
-                    while pending.task_id not in completed_tasks:
+                    # Fill the transport queue ahead of device demand. Commit a
+                    # deterministic prefix, never a network packet. Workers can
+                    # refill from the other reservations while this prefix runs.
+                    count = max(1, config.planning_width // 4)
+                    prefix = distributed.pending[:count]
+                    outstanding = {task.task_id for task in distributed.pending}
+                    waiting = {task.task_id for task in prefix} - completed_tasks.keys()
+                    while waiting:
                         try:
-                            completed_group = self._receive_group_waiting_for_workers(
-                                client,
-                                distributed.session_id,
+                            group = self._receive_group_waiting_for_workers(
+                                client, distributed.session_id,
                             )
                         except Exception as exc:
                             raise DistributedRunError(
                                 f"Waiting for distributed task failed: {exc}",
                                 distributed,
                             ) from exc
-                        completion_group = next_completion_group
-                        next_completion_group += 1
-                        for task_id, batch in completed_group:
-                            if not any(
-                                task.task_id == task_id
-                                for task in distributed.pending
-                            ):
-                                # A replay for an already committed task is safe to
-                                # release because its state mutation already happened.
-                                client.acknowledge(
-                                    distributed.session_id,
-                                    task_id,
-                                )
+                        for task_id, batch in group:
+                            if task_id not in outstanding:
+                                client.acknowledge(distributed.session_id, task_id)
                                 continue
-                            completed_tasks[task_id] = (
-                                batch,
-                                completion_group,
-                            )
+                            completed_tasks[task_id] = batch
+                            waiting.discard(task_id)
 
-                    # Results from one worker vmap arrive atomically. Commit only
-                    # the contiguous IDs in that assignment before refill. A
-                    # faster sibling worker may already have returned later IDs,
-                    # but network timing must not merge two scientific boundaries.
-                    commit_group = completed_tasks[pending.task_id][1]
-                    while distributed.pending:
-                        pending = min(
-                            distributed.pending,
-                            key=lambda task: task.task_id,
-                        )
-                        if pending.task_id not in completed_tasks:
-                            break
-                        batch, completion_group = completed_tasks[pending.task_id]
-                        if completion_group != commit_group:
-                            break
-                        completed_tasks.pop(pending.task_id)
+                    # Publish the entire prefix before acknowledging it. An
+                    # interrupt during validation can replay all reservations.
+                    state, reservations = distributed.state, distributed.reservations
+                    for pending in prefix:
                         accepted = _accept_task(
-                            distributed.state,
-                            distributed.reservations,
-                            pending.thread_id,
-                            pending.terminal_log_L,
-                            pending.work,
-                            batch,
+                            state, reservations, pending.thread_id,
+                            pending.terminal_log_L, pending.work,
+                            completed_tasks[pending.task_id],
                         )
                         if not bool(accepted.accepted):
                             raise DistributedRunError(
                                 f"Worker task {pending.task_id} violated its strict contour.",
                                 distributed,
                             )
-                        client.acknowledge(
-                            distributed.session_id,
-                            pending.task_id,
-                        )
-                        distributed = dataclasses.replace(
-                            distributed,
-                            state=accepted.state,
-                            reservations=accepted.reservations,
-                            pending=tuple(
-                                task
-                                for task in distributed.pending
-                                if task.task_id != pending.task_id
-                            ),
-                        )
+                        state, reservations = accepted.state, accepted.reservations
+                    distributed = dataclasses.replace(
+                        distributed, state=state, reservations=reservations,
+                        pending=distributed.pending[len(prefix):],
+                    )
+                    for pending in prefix:
+                        completed_tasks.pop(pending.task_id)
+                        client.acknowledge(distributed.session_id, pending.task_id)
                     continue
 
                 status = self._status(distributed, config)
@@ -1618,28 +1578,21 @@ class DistributedNestedSampler:
             *,
             config: ResolvedRunConfig,
     ) -> DistributedState:
-        # Fill every currently measured worker lane without imposing a
-        # completion barrier. Worker capacity chooses only the number of
-        # in-flight head slots; it cannot change the frozen gap or terminals.
-        if lane_capacity is None:
+        # Observe liveness only when the queue empties. Pool size and the
+        # number of results in a packet must never select seeds or task keys.
+        planning_width = config.planning_width if lane_capacity is None else lane_capacity
+        if lane_capacity is None and not distributed.pending:
             try:
-                capacity = client.capacity(
-                    distributed.session_id,
-                    timeout_s=self.receive_timeout_s,
-                )
+                if not client.capacity(
+                    distributed.session_id, timeout_s=self.receive_timeout_s,
+                ):
+                    return distributed
             except Exception as exc:
                 raise DistributedRunError(
                     f"Observing distributed capacity failed: {exc}",
                     distributed,
                 ) from exc
-        else:
-            capacity = lane_capacity
-        # The frozen gap is stored as compressed thread runs, so its magnitude
-        # does not determine how many heads must exist simultaneously. Size
-        # this transient window only for executable worker lanes. Coupling it
-        # to delta_K would make a one-lane utility run trace delta_K seed lanes
-        # and turn seed exclusion into quadratic work with no extra overlap.
-        planning_width = max(1, capacity)
+        capacity = planning_width
         status = self._status(distributed, config)
         if bool(status.needs_thread_growth):
             distributed = self._grow_thread_storage(distributed)

@@ -14,7 +14,11 @@ import numpy as np
 from tensorflow_probability.substrates.jax import distributions as tfpd
 
 from cicd.tests.stiff_ridge import DIMENSION, ridge_log_likelihood
-from jaxns.constrained_sampler import UniDimSliceSampler
+from jaxns.constrained_sampler import (
+    AbstractSampler,
+    ReflectionSampler,
+    UniDimSliceSampler,
+)
 from jaxns.distributed_core import DistributedNestedSampler
 from jaxns.model import Model
 from jaxns.priors import Prior
@@ -22,6 +26,12 @@ from jaxns.runtime.client import SupervisorClient
 from jaxns.runtime.session import WorkerSession
 from jaxns.samples import SeedPoint
 from jaxns.sampling.protocol import ConstrainedSampleRequest, LikelihoodRequest
+
+
+def cheap_ridge():
+    """The same stiff geometry, without spectral transforms."""
+    x = Prior(tfpd.Uniform(jnp.zeros(DIMENSION), jnp.ones(DIMENSION)), name="x").realise()
+    return ridge_log_likelihood(x)
 
 
 def spectral_ridge():
@@ -63,10 +73,15 @@ def costs(client: SupervisorClient, before: dict) -> dict:
             assignments=sum(delta("assignments")), execution_s=sum(delta("execution_s")),
             transport_and_wait_s=sum(delta("assignment_s")) - sum(result["worker_s"]),
         )
+    if "partial_results" in workers[0]:
+        result.update(
+            partial_results=sum(delta("partial_results")),
+            refilled_lanes=sum(delta("refilled_lanes")),
+        )
     return result
 
 
-def probes(client: SupervisorClient, model: Model, sampler: UniDimSliceSampler) -> None:
+def probes(client: SupervisorClient, model: Model, sampler: AbstractSampler) -> None:
     """Isolate one in-flight request, then saturate the pool with known work."""
     sid = uuid4().hex
     client.register(sid, WorkerSession(model, sampler, (), None))
@@ -132,15 +147,25 @@ def measure_requests(client: SupervisorClient, sid: str, model: Model) -> None:
             )), flush=True)
 
 
-def run(port: int, roots: int, samples: int, repeats: int) -> None:
-    model = Model(spectral_ridge)
-    sampler = UniDimSliceSampler(12, whiten=False)
+def run(
+        port: int, roots: int, samples: int, repeats: int, cheap: bool,
+        reflection: bool, skip_probes: bool,
+) -> None:
+    model = Model(cheap_ridge if cheap else spectral_ridge)
+    sampler = (
+        ReflectionSampler(num_cycles=4, num_bounces=5, adapt_step_size=False)
+        if reflection else UniDimSliceSampler(12, whiten=False)
+    )
     with SupervisorClient.from_port(port) as client:
         if client.status()["sessions"]:
             raise RuntimeError("Use a dedicated stack so counter deltas refer to this benchmark.")
-        probes(client, model, sampler)
+        if not skip_probes:
+            probes(client, model, sampler)
         workers = len(client.status()["workers"])
-        print(json.dumps({"workers": workers, "roots": roots, "samples": samples}), flush=True)
+        print(json.dumps({
+            "workers": workers, "roots": roots, "samples": samples,
+            "cheap": cheap, "reflection": reflection,
+        }), flush=True)
 
         def job(index: int):
             runner = DistributedNestedSampler(
@@ -177,4 +202,7 @@ if __name__ == "__main__":
     parser.add_argument("--roots", type=int, default=48)
     parser.add_argument("--samples", type=int, default=384)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--cheap", action="store_true")
+    parser.add_argument("--reflection", action="store_true")
+    parser.add_argument("--skip-probes", action="store_true")
     run(**vars(parser.parse_args()))

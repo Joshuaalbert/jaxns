@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 MAX_HEADER_BYTES = 65_536
 # Each routing entry has a decimal task ID and two strings. A 64-bit ID,
 # operation and 64-character direction fingerprint fit in 100 bytes. Roots

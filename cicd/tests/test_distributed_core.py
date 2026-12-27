@@ -342,7 +342,7 @@ def test_distributed_completion_order_preserves_scientific_state():
 
         def capacity(self, session_id, timeout_s):
             del session_id, timeout_s
-            return 2
+            return 8 if self.reverse else 1
 
         def submit_many(self, session_id, tasks):
             del session_id
@@ -354,10 +354,14 @@ def test_distributed_completion_order_preserves_scientific_state():
 
         def receive_group(self, session_id, timeout_s):
             del session_id, timeout_s
-            # Each result models one scalar worker completion group. Selecting
-            # opposite task-ID extremes creates the same work with different
-            # observable arrival latency.
-            select = max if self.reverse else min
+            # One topology returns scalar results. The other delivers
+            # all available tasks in a single out-of-order packet.
+            if self.reverse:
+                group = tuple(reversed(self.results))
+                self.results.clear()
+                self.completion_order.extend(task for task, _ in group)
+                return group
+            select = min
             result_idx = select(
                 range(len(self.results)),
                 key=lambda idx: self.results[idx][0],

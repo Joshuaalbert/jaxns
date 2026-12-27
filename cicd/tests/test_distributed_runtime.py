@@ -1687,3 +1687,126 @@ def test_gradient_and_population_samplers_run_on_real_workers(tmp_path):
                 assert state.reflection_tuning is None
     finally:
         _cli(config_path, "down")
+
+
+@pytest.mark.requirement("REQ-033", "REQ-038", "REQ-056")
+def test_worker_likelihood_batch_uses_local_configuration(tmp_path):
+    path = tmp_path / "worker.toml"
+    _write_batch_config(path)
+    text = path.read_text()
+    path.write_text(text + "likelihood_batch_size = 1\n")
+    worker, = load_runtime_config(path).workers
+    assert worker.batch_size == 2 and worker.likelihood_batch_size == 1
+    path.write_text(text.replace("batch_size = 2", "likelihood_batch_size = 7"))
+    worker, = load_runtime_config(path).workers
+    assert worker.batch_size == worker.likelihood_batch_size == 7
+    for invalid in ("0", "true", "-2", "3.5"):
+        path.write_text(text + f"likelihood_batch_size = {invalid}\n")
+        with pytest.raises(ValueError, match="likelihood_batch_size"):
+            load_runtime_config(path)
+
+
+@pytest.mark.requirement(
+    "REQ-037", "REQ-038", "REQ-039", "REQ-046", "REQ-048", "REQ-049", "REQ-050",
+    "REQ-054", "REQ-056", "REQ-222", "REQ-224",
+)
+def test_partial_result_refills_and_requeues_only_unfinished_tasks():
+    supervisor = object.__new__(Supervisor)
+    session = SessionRecord("s", "registration", b"model", b"client")
+    supervisor.sessions = {"s": session}
+    worker = WorkerRecord(WorkerConfig("cpu", "0", 2), None, None, b"worker")
+    worker.registered.add("s")
+    sent = []
+    supervisor._send = lambda *frames, **kwargs: sent.append(frames)
+    for i in range(4):
+        group = "a" if i < 3 else "b"
+        session.tasks[i] = TaskRecord(i, group, SAMPLE, str(i), bytes([i]))
+    session.queue.extend((2, 3))
+    supervisor._assign(worker, session, (session.tasks[0], session.tasks[1]), ())
+    first = worker.assignment_id
+    deadline_start = worker.started_s
+    result = {"session_id": "s", "task_ids": [1], "assignment_id": first}
+    supervisor._complete_tasks(worker, result, [b"one"])
+    assert sent[1][0] == b"client" and sent[1][-1] == b"one"
+    assert decode_header(sent[2][1])["task_ids"] == [0, 2]
+    assert sent[2][2:] == (bytes([2]),)
+    assert worker.partial_results == worker.refilled_lanes == 1
+    assert worker.started_s == deadline_start
+    second = worker.assignment_id
+    assert second != first
+    supervisor._complete_tasks(worker, result, [b"stale"])
+    assert len(sent) == 3
+    assert session.tasks[1].result_payload == b"one"
+    # A new direction context cannot replace a slot in this residency.
+    supervisor._complete_tasks(
+        worker, {"session_id": "s", "task_ids": [2], "assignment_id": second}, [b"two"],
+    )
+    assert decode_header(sent[-1][1])["task_ids"] == [0]
+    assert sent[-1][2:] == (b"",)
+    supervisor._requeue(worker)
+    assert list(session.queue) == [0, 3]
+    assert [session.tasks[i].state for i in (1, 2)] == ["completed", "completed"]
+    supervisor._replay_completed(session, (session.tasks[1], session.tasks[2]))
+    assert [frame[-1] for frame in sent[-2:]] == [b"one", b"two"]
+
+
+@pytest.mark.requirement(
+    "REQ-033", "REQ-038", "REQ-039", "REQ-040", "REQ-046", "REQ-049", "REQ-056",
+    "REQ-106", "REQ-107", "REQ-108", "REQ-222",
+)
+def test_streamed_chains(tmp_path):
+    from cicd.tests.test_core import TwoDimensionalModel
+    from jaxns.constrained_sampler import ReflectionSampler
+    from jaxns.sampling.batching import sample_request
+
+    path = tmp_path / "stream.toml"
+    _write_batch_config(path)
+    path.write_text(path.read_text().replace("distributed-batch-test", "stream-slots")
+                    + "likelihood_batch_size = 1\n")
+    model = TwoDimensionalModel()
+    # One tight contour outlives the first loose chain. Subsequent requests
+    # must inherit neither its history nor the previous occupant's key.
+    tasks = tuple(
+        (i, ConstrainedSampleRequest(
+            keys=jax.random.split(jax.random.PRNGKey(i + 12), 1),
+            valid=jnp.ones(1, bool), from_root=jnp.zeros(1, bool),
+            log_L_constraints=jnp.asarray([threshold]),
+            seed_points=SeedPoint(jnp.asarray([[0.3, 0.7]]), jnp.zeros(1)),
+        ))
+        for i, threshold in enumerate([-1e-12, -2., -2., -0.2, -0.1, -0.02])
+    )
+    started = _cli(path, "up", check=False)
+    assert started.returncode == 0, started.stderr
+    try:
+        kernels = (
+            UniDimSliceSampler(5, 4),
+            UniDimSliceSampler(5, 4, use_exact_hessian=True),
+            ReflectionSampler(5, num_bounces=2, num_phantom_samples=4, adapt_step_size=False),
+        )
+        with SupervisorClient.from_config(path) as client:
+            for number, sampler in enumerate(kernels):
+                sid = f"stream-{number}"
+                client.register(sid, WorkerSession(model, sampler, (), None))
+                before = client.status()["workers"][0]
+                assert before["likelihood_batch_size"] == 1
+                client.submit_many(sid, tasks)
+                received = {}
+                first = client.receive_group(sid, timeout_s=40)
+                assert [i for i, _ in first] == [1]
+                received.update(first)
+                while len(received) < len(tasks):
+                    group = client.receive_group(sid, timeout_s=40)
+                    assert received.keys().isdisjoint(i for i, _ in group)
+                    received.update(group)
+                after = client.status()["workers"][0]
+                assert after["refilled_lanes"] > before["refilled_lanes"]
+                assert after["partial_results"] > before["partial_results"]
+                reference = jax.jit(lambda r, s=sampler: sample_request(s, r, model=model))
+                for i, request in tasks:
+                    expected = reference(request)
+                    for a, b in zip(jax.tree.leaves(received[i]), jax.tree.leaves(expected), strict=True):
+                        np.testing.assert_allclose(a, b, rtol=1e-10, atol=1e-12)
+                    client.acknowledge(sid, i)
+                client.release(sid)
+    finally:
+        _cli(path, "down", check=False)
