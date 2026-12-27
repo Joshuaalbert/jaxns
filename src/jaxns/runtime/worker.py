@@ -83,6 +83,7 @@ def _run(
                 request,
                 args=registered.args,
                 params=registered.params,
+                likelihood_batch_size=registered.sampler.likelihood_batch_size,
             )
 
         return likelihood_program

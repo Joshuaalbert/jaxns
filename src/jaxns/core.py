@@ -204,6 +204,7 @@ class NestedSampler(PureDataclassPytree):
             root_degree=config.root_allocation_degree,
             sample_capacity=config.initial_capacity,
             num_phantom=config.num_phantom_samples,
+            likelihood_batch_size=config.sampler.likelihood_batch_size,
         )
         return dataclasses.replace(
             state,

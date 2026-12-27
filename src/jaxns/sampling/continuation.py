@@ -13,19 +13,12 @@ from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
 from jaxns.pytree import PureDataclassPytree, TreeField
 from jaxns.samples import PhantomSamples
+from jaxns.sampling.evaluation import evaluate_ready
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
 )
-from jaxns.sampling.slice import (
-    _close_chart,
-    _open_chart,
-    _pick_point_in_interval,
-    _shrink_interval,
-    _slice_bounds,
-    _slice_keys,
-    _to_chart,
-)
+from jaxns.sampling.slice import Chord, _slice_keys, retry_chord, start_chord
 from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey, UType
 
 if TYPE_CHECKING:
@@ -37,14 +30,9 @@ class SliceBatchState(PureDataclassPytree):
     """Logical slice chains continued between batched likelihood calls."""
 
     anchor: UType  # [S, ...] last accepted point in each chain
-    chart_offset: UType | None  # [S, ...] periodic chart shift; otherwise None
     log_likelihood: FloatArray  # [S]
     directions: UType  # [S, T, ...] direction for each transition
-    left: FloatArray  # [S]
-    right: FloatArray  # [S]
-    t: FloatArray  # [S]
-    proposal: UType  # [S, ...] point awaiting likelihood evaluation
-    run_key: PRNGKey  # [S, 2]
+    chord: Chord  # [S, ...] one ready proposal, interval and retry key per lane
     transition_keys: PRNGKey  # [S, T, 2]
     transition_index: IntArray  # [S]
     done: BoolArray  # [S]
@@ -100,41 +88,10 @@ def _initialise_slice_chains(
             chain_transition_keys,
     ):
 
-        # Perfect bracketing always has exactly one proposal ready. A rejected
-        # likelihood shrinks this interval; an accepted likelihood advances
-        # this logical chain to its next slice transition without a barrier.
-        chart_key, run_key, t_key, _, _ = _slice_keys(
-            chain_transition_keys[0],
-            sampler._periodic,
+        direction = TreeField(jax.tree.map(lambda values: values[0], chain_directions))
+        chord = start_chord(
+            chain_transition_keys[0], TreeField(seed_u), direction, sampler._periodic,
         )
-        chart_offset = None
-        chart_seed = TreeField(seed_u)
-        if sampler._periodic:
-            chart_seed, chart_offset = _open_chart(
-                chart_key,
-                chart_seed,
-                sampler._periodic,
-            )
-        initial_direction = TreeField(  # [...]
-            jax.tree.map(lambda values: values[0], chain_directions)
-        )
-        left, right = _slice_bounds(
-            chart_seed,
-            initial_direction,
-        )
-        proposal, t = _pick_point_in_interval(
-            t_key,
-            chart_seed,
-            initial_direction,
-            left,
-            right,
-        )
-        if sampler._periodic:
-            proposal = _close_chart(
-                proposal,
-                chart_offset,
-                sampler._periodic,
-            )
         phantom_samples = jax.tree.map(
             lambda value: jnp.zeros(
                 (num_phantom,) + value.shape,
@@ -144,25 +101,15 @@ def _initialise_slice_chains(
         )
         return SliceBatchState(
             anchor=seed_u,
-            chart_offset=(
-                None if chart_offset is None else chart_offset.tree
-            ),
+            chord=chord,
             log_likelihood=jnp.asarray(
                 seed_log_likelihood,
                 log_L_constraint.dtype,
             ),
             directions=chain_directions,
-            left=left,
-            right=right,
-            t=t,
-            proposal=proposal.tree,
-            run_key=run_key,
             transition_keys=chain_transition_keys,
             transition_index=jnp.asarray(0, mp_policy.index_dtype),
-            # Static scheduler padding is not a logical chain. Mark it done
-            # immediately so an unused lane cannot extend the physical loop;
-            # it still occupies the fixed likelihood width as neutral filler
-            # while any valid chain remains active.
+            # Padding cannot extend the loop or consume logical calls.
             done=jnp.bitwise_not(valid),
             num_likelihood_evaluations=jnp.asarray(
                 0,
@@ -196,17 +143,13 @@ def _continue_slice_chains(
 ) -> ConstrainedSampleBatch:
     """Batch ready likelihoods while each logical chain advances freely.
 
-    The physical likelihood width equals the logical request width. A finished
-    lane evaluates the neutral unit-cube point ``U=0.5`` until the slowest
-    complete chain finishes. These filler calls are substantially fewer than
-    the masked calls introduced by a barrier after every slice transition,
-    while the reported counter remains the exact logical count.
+    Each active chain has exactly one proposal. Its next transition can
+    start while other chains are still shrinking their previous brackets.
 
     As with the complete-chain reference, the enclosing local or worker
     program owns JIT compilation so registered non-array session objects remain
     captured Python closure values.
     """
-    num_chains = request.log_L_constraints.shape[0]
     num_slices = sampler.num_slices
     num_phantom = sampler.num_phantom()
     assert 0 <= num_phantom <= num_slices - 1, (
@@ -219,55 +162,6 @@ def _continue_slice_chains(
             args=args,
             params=params,
         ).astype(request.log_L_constraints.dtype)
-
-    def prepare_transition(
-            chain,
-            anchor,
-            direction,
-            transition_index,
-    ):
-        transition_key = chain.transition_keys[transition_index]
-        chart_key, run_key, t_key, _, _ = _slice_keys(
-            transition_key,
-            sampler._periodic,
-        )
-        chart_offset = None
-        chart_anchor = TreeField(anchor)
-        if sampler._periodic:
-            chart_anchor, chart_offset = _open_chart(
-                chart_key,
-                chart_anchor,
-                sampler._periodic,
-            )
-        left, right = _slice_bounds(
-            chart_anchor,
-            direction,
-        )
-        proposal, t = _pick_point_in_interval(
-            t_key,
-            chart_anchor,
-            direction,
-            left,
-            right,
-        )
-        if sampler._periodic:
-            proposal = _close_chart(
-                proposal,
-                chart_offset,
-                sampler._periodic,
-            )
-        return dataclasses.replace(
-            chain,
-            anchor=anchor,
-            chart_offset=(
-                None if chart_offset is None else chart_offset.tree
-            ),
-            left=left,
-            right=right,
-            t=t,
-            proposal=proposal.tree,
-            run_key=run_key,
-        )
 
     def consume_one(chain, log_likelihood, active, constraint):
         def consume(active_chain):
@@ -304,7 +198,7 @@ def _continue_slice_chains(
                             )
                         ),
                         accepted_chain.phantom_samples,
-                        accepted_chain.proposal,
+                        accepted_chain.chord.point.tree,
                     )
                     phantom_log_likelihoods = (
                         accepted_chain.phantom_log_likelihoods.at[
@@ -326,7 +220,7 @@ def _continue_slice_chains(
                 finished = next_index == num_slices
                 accepted_chain = dataclasses.replace(
                     accepted_chain,
-                    anchor=accepted_chain.proposal,
+                    anchor=accepted_chain.chord.point.tree,
                     phantom_samples=phantom_samples,
                     phantom_log_likelihoods=phantom_log_likelihoods,
                     transition_index=next_index,
@@ -344,12 +238,13 @@ def _continue_slice_chains(
                             unfinished_chain.directions,
                         )
                     )
-                    return prepare_transition(
-                        unfinished_chain,
-                        unfinished_chain.anchor,
+                    chord = start_chord(
+                        unfinished_chain.transition_keys[safe_index],
+                        TreeField(unfinished_chain.anchor),
                         direction,
-                        safe_index,
+                        sampler._periodic,
                     )
+                    return dataclasses.replace(unfinished_chain, chord=chord)
 
                 return jax.lax.cond(
                     finished,
@@ -359,55 +254,14 @@ def _continue_slice_chains(
                 )
 
             def reject(rejected_chain):
-                run_key, t_key = random.split(
-                    rejected_chain.run_key,
-                    2,
+                direction = TreeField(jax.tree.map(
+                    lambda values: values[transition_index], rejected_chain.directions,
+                ))
+                chord = retry_chord(
+                    rejected_chain.chord, TreeField(rejected_chain.anchor),
+                    direction, sampler._periodic,
                 )
-                left, right = _shrink_interval(
-                    rejected_chain.t,
-                    rejected_chain.left,
-                    rejected_chain.right,
-                )
-                direction = TreeField(
-                    jax.tree.map(
-                        lambda values: values[transition_index],
-                        rejected_chain.directions,
-                    )
-                )
-                chart_anchor = TreeField(rejected_chain.anchor)
-                if sampler._periodic:
-                    chart_offset = TreeField(
-                        rejected_chain.chart_offset
-                    )
-                    # Retrying a rejected proposal must retain the transition's
-                    # existing chart; drawing another seam here would change
-                    # the slice interval and invalidate shrinkage.
-                    chart_anchor = _to_chart(
-                        chart_anchor,
-                        chart_offset,
-                        sampler._periodic,
-                    )
-                proposal, t = _pick_point_in_interval(
-                    t_key,
-                    chart_anchor,
-                    direction,
-                    left,
-                    right,
-                )
-                if sampler._periodic:
-                    proposal = _close_chart(
-                        proposal,
-                        chart_offset,
-                        sampler._periodic,
-                    )
-                return dataclasses.replace(
-                    rejected_chain,
-                    left=left,
-                    right=right,
-                    t=t,
-                    proposal=proposal.tree,
-                    run_key=run_key,
-                )
+                return dataclasses.replace(rejected_chain, chord=chord)
 
             return jax.lax.cond(
                 log_likelihood > constraint,
@@ -428,25 +282,10 @@ def _continue_slice_chains(
 
     def continue_body(state):
         active = jnp.bitwise_not(state.done)
-        # Static-width filler keeps one likelihood program and lets scientific
-        # likelihoods retain ordinary vmap semantics. Filler results never
-        # enter chain state or the user-visible logical evaluation count.
-        proposals = jax.tree.map(
-            lambda values: jnp.where(
-                active.reshape(
-                    (num_chains,) + (1,) * (values.ndim - 1)
-                ),
-                values,
-                jnp.full_like(values, 0.5),
-            ),
-            state.proposal,
+        log_likelihoods = evaluate_ready(
+            evaluate_one, state.chord.point.tree, active, state.log_likelihood,
+            sampler.likelihood_batch_size,
         )
-        if num_chains == 1:
-            log_likelihoods = evaluate_one(
-                jax.tree.map(lambda values: values[0], proposals)
-            )[None]
-        else:
-            log_likelihoods = jax.vmap(evaluate_one)(proposals)
         return jax.vmap(consume_one)(
             state,
             log_likelihoods,

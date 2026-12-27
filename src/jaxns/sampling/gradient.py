@@ -9,6 +9,7 @@ from jax import random
 
 from jaxns.mixed_precision import mp_policy
 from jaxns.pytree import TreeField
+from jaxns.sampling.evaluation import EvaluationBatch
 from jaxns.sampling.slice import _new_proposal
 
 Likelihood = Callable[[jax.Array], jax.Array]
@@ -55,51 +56,62 @@ def hessian_slice_chain(
     periodic: tuple[bool, ...],
     peak: jax.Array | None,
     effective_dimension: int | None,
+    *,
+    batch: EvaluationBatch = EvaluationBatch(),
 ) -> tuple[jax.Array, jax.Array, jax.Array, tuple[jax.Array, jax.Array]]:
     """Sample full chords and correct the direction law at both endpoints."""
     hessian = jax.hessian(likelihood)
 
     # Use the largest likelihood observed BEFORE dispatch for both endpoints.
     # A standalone transition has no population, so uses fixed unit scale.
+    dimension = point.shape[-1]
     scale = (
-        1.0 if peak is None else 2.0 * (peak - contour) / ((effective_dimension or point.size) + 2)
+        jnp.ones_like(contour) if peak is None
+        else 2.0 * (peak - contour) / ((effective_dimension or dimension) + 2)
     )
 
     def geometry_at(x):
-        return hessian_geometry(hessian(x), scale)
+        matrix = batch.evaluate(hessian, x, jnp.zeros((*x.shape, dimension), x.dtype))
+        return batch.per_chain(hessian_geometry)(matrix, scale)
 
-    def transition(carry, step_key):
-        x, log_l, geometry, calls = carry
+    @batch.per_chain
+    def propose(step_key, x, geometry):
         direction_key, chord_key, accept_key = random.split(step_key, 3)
         normal = random.normal(direction_key, x.shape, dtype=geometry.precision.dtype)
         v = geometry.axes @ (normal / jnp.sqrt(geometry.precision))
         v = (v / jnp.linalg.norm(v)).astype(x.dtype)
-        y, proposed_log_l, chord_calls = _new_proposal(
-            chord_key,
-            TreeField(x),
-            TreeField(v),
-            contour,
-            likelihood,
-            periodic,
-        )
-        proposed_log_l = proposed_log_l.astype(log_l.dtype)
-        proposed_geometry = geometry_at(y.tree)
+        return v, chord_key, accept_key
+
+    @batch.per_chain
+    def correct(accept_key, v, x, log_l, geometry, y, proposed_log_l, proposed_geometry):
         log_ratio = log_direction_density(v, proposed_geometry) - log_direction_density(v, geometry)
         # For fixed v the chord kernel is reversible. Only the relative
         # angular densities remain. Rejections are retained as self-transitions.
         accept = jnp.log(random.uniform(accept_key, dtype=log_ratio.dtype)) < jnp.minimum(
             0.0, log_ratio
         )
-        x, log_l, geometry = jax.tree.map(
+        return jax.tree.map(
             lambda new, old: jnp.where(accept, new, old),
-            (y.tree, proposed_log_l, proposed_geometry),
+            (y, proposed_log_l, proposed_geometry),
             (x, log_l, geometry),
+        )
+
+    def transition(carry, step_key):
+        x, log_l, geometry, calls = carry
+        v, chord_key, accept_key = propose(step_key, x, geometry)
+        y, proposed_log_l, chord_calls = _new_proposal(
+            chord_key, TreeField(x), TreeField(v), contour, likelihood, periodic, batch=batch,
+        )
+        x, log_l, geometry = correct(
+            accept_key, v, x, log_l, geometry, y.tree, proposed_log_l.astype(log_l.dtype),
+            geometry_at(y.tree),
         )
         return (x, log_l, geometry, calls + chord_calls + 1), (x, log_l)
 
     # Count each differentiated model evaluation once, including the seed.
-    initial = (point, log_likelihood, geometry_at(point), jnp.asarray(1, mp_policy.count_dtype))
-    (x, log_l, _, calls), history = jax.lax.scan(transition, initial, random.split(key, num_slices))
+    initial = (point, log_likelihood, geometry_at(point), jnp.ones_like(contour, mp_policy.count_dtype))
+    keys = batch.per_chain(lambda k: random.split(k, num_slices))(key)
+    (x, log_l, _, calls), history = jax.lax.scan(transition, initial, batch.scan_axes(keys))
     return x, log_l, calls, history
 
 
@@ -131,14 +143,17 @@ def midpoint_trajectory(
     periodic: tuple[bool, ...] = (),
     *,
     velocity_scale: jax.Array | None = None,
+    batch: EvaluationBatch = EvaluationBatch(),
 ) -> tuple[jax.Array, jax.Array]:
     """Compose fixed half drifts and norm-preserving midpoint reflections."""
-    if velocity_scale is not None:
-        step = step * velocity_scale
+    @batch.per_chain
+    def drift(x, v, time):
+        if velocity_scale is not None:
+            time = time * velocity_scale
+        return cube_drift(x, v, 0.5 * time, periodic)
 
-    def bounce(_, carry):
-        x, v = cube_drift(*carry, 0.5 * step, periodic)
-        g = gradient(x)
+    @batch.per_chain
+    def reflect(v, g):
         if velocity_scale is not None:
             # Drift is D v in cube space. Reflect the standard normal v
             # about D grad(log L) in velocity space, preserving its norm.
@@ -149,7 +164,11 @@ def midpoint_trajectory(
         g = jnp.where((magnitude > 0) & jnp.isfinite(magnitude), g / magnitude, 0.0)
         norm = jnp.linalg.norm(g)
         normal = g / jnp.where(norm > 0, norm, 1.0)
-        v = v - 2.0 * jnp.dot(v, normal) * normal
-        return cube_drift(x, v, 0.5 * step, periodic)
+        return v - 2.0 * jnp.dot(v, normal) * normal
+
+    def bounce(_, carry):
+        x, v = drift(*carry, step)
+        g = batch.evaluate(gradient, x, jnp.zeros_like(x))
+        return drift(x, reflect(v, g), step)
 
     return jax.lax.fori_loop(0, num_bounces, bounce, (point, velocity))

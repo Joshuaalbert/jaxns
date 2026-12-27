@@ -16,6 +16,43 @@ controls where the runner requests replacements.
        allocation_target={"uniform": 1, "evidence_improving": 2, "posterior_improving": 1},
    )
 
+Choosing a likelihood batch size
+--------------------------------
+
+For expensive models, keep the population and replacement width fixed and
+try a smaller physical batch. For example, these settings let 32 chains
+share model calls of up to four points on one device.
+
+.. code-block:: python
+
+   kernel = ReflectionSampler(likelihood_batch_size=4)
+   # The same option works with ordinary and exact-Hessian slices.
+   # kernel = UniDimSliceSampler(num_slices=90, likelihood_batch_size=4)
+   runner = NestedSampler(model=model, replacement_width=32, sampler=kernel)
+
+The default ``None`` preserves full-width execution. A positive integer
+caps the number of proposals passed to each model evaluation, including
+roots, reflection gradients and exact Hessians. With a cap of one JAXNS
+calls the scalar model directly. This can help when a ``jax.lax.cond``
+would evaluate both branches under ``vmap``. With distributed execution
+the worker's ``batch_size`` also limits the available chains. Intermediate
+proposals stay on that worker.
+
+Ordinary slices can move on to the next slice while other chains retry.
+Reflection and exact-Hessian chains pack the remaining retries within each
+chord, then start the next differentiated stage together. For example,
+with ten ready points and a cap of four the device evaluates three groups
+of four. The last two slots use the cube midpoint and their results are
+discarded. Reported counts include only the ten requested evaluations.
+Seeds, random streams, acceptance rules, phantom order and adaptation
+windows are unchanged. Floating-point reductions can round differently at
+different widths, especially close to a contour.
+
+Compare warmed wall times on your model. Small batches reduce wasted calls
+and temporary memory, but add indexing and loop work and may underuse a GPU.
+Cheap models can run faster at full width. See the
+`fixed-request benchmark <https://github.com/Joshuaalbert/jaxns/blob/develop/benchmarks/ready_proposals.md>`_.
+
 Whitened slice directions
 -------------------------
 

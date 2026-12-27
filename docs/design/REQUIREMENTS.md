@@ -87,10 +87,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   artificially capped. Model registration rejects workers whose Python, JAXNS, JAX/JAXLIB, x64, or
   measure-dtype semantics differ from the scientific process. Device platform may differ
   intentionally.
-- **REQ-033** Each worker is one OS process with one configured JAX device and one fixed batch
-  capacity; evidence-backed long-chain groups of at least eight batch ready proposals with
-  `jax.vmap`, while narrower groups retain complete-chain execution and size one is scalar.
-  `jax.lax.map` is never used.
+- **REQ-033** Each worker is one OS process with one configured JAX device and a fixed chain
+  capacity. The sampler may cap the width of a physical model call separately. A single
+  worker lane or a model batch size of one keeps likelihood execution scalar. Larger batches
+  use `jax.vmap`. `jax.lax.map` is never used.
 - **REQ-034** A worker's public name is derived exactly as `{platform}-{device}`; configuration does
   not introduce a second user-selected name for the same physical specialization.
 - **REQ-035** Every worker process sets `XLA_PYTHON_CLIENT_PREALLOCATE=false` before importing JAX
@@ -306,13 +306,13 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   completed, current-generation non-root chains, after at least 150 such replacements. Preserve
   partial windows and settings on compatible resume, independently of phantom retention. Use
   circular distances for periodic coordinates and scale drift and gradient consistently.
-- **REQ-106** Constrained chains are sampled at fixed replacement width and keep stable logical IDs
-  even though their likelihood-evaluation counts differ. Each physical likelihood call is a
-  fixed-width batch of the chains' ready proposals; finished lanes use `U=0.5` filler whose result
-  never enters scientific state or logical evaluation counts.
-- **REQ-107** Short or narrow chain batches retain complete-chain execution until representative
-  evidence shows that continuation bookkeeping is worthwhile; the current evidence-backed boundaries
-  are 32 slice transitions and eight lanes.
+- **REQ-106** Constrained chains keep stable logical IDs and random streams at fixed replacement
+  width. With a positive integer `likelihood_batch_size`, group ready model calls into batches
+  up to that width, including gradients, Hessians and roots. Only a partial final batch may
+  need filler. Mask its results out of scientific state, tuning and logical work counts.
+- **REQ-107** By default use the complete-chain reference on short or narrow groups and for
+  gradient samplers. Ordinary UniDim groups of at least eight lanes and 32 slices continue
+  independently across slices. An explicit likelihood width opts into packing on smaller groups.
 - **REQ-108** Continuation batching preserves every chain's scalar PRNG stream, strict parent
   contour, stationary seed, generated phantom order, classic child, and logical likelihood count.
 - **REQ-109** Retained phantoms are the earliest generated intermediate states of a chain, are
