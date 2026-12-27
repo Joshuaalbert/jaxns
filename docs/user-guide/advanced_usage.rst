@@ -82,6 +82,31 @@ run starts and is stored on its state for continuation. Most models need no
 It does not by itself request a particular evidence uncertainty; a precision
 goal is shown below.
 
+Choosing coordinate precision
+-----------------------------
+
+By default, ``Model`` uses ``jnp.float32`` for the unit-cube coordinates sampled
+by ``realise()`` and the unconstrained values initialised by ``parameter()``.
+This default also applies when JAX x64 is enabled. If small changes in a cube
+coordinate produce large changes in log likelihood, select float64 when
+constructing the model.
+
+.. code-block:: python
+
+   jax.config.update("jax_enable_x64", True)
+   model = Model(prior_model=prior_model, base_dtype=jnp.float64)
+   runner = NestedSampler(model=model)
+
+The prior distributions and likelihood still determine the precision of their
+own calculations. For example, give a uniform prior float64 bounds when its
+physical values also need that precision. A float64 coordinate takes twice
+the storage of a float32 coordinate. Changing precision can also change the
+draws obtained from a given seed.
+
+Workers use the registered model's precision. A resumed run uses the model
+saved in its checkpoint. To change precision, start a new run and initialise
+any optimisation parameters with the new model.
+
 Combining optimisation with nested sampling
 -------------------------------------------
 

@@ -970,14 +970,14 @@ def test_phantom_payload_does_not_change_vector_worker_trajectory(tmp_path):
         assert stopped.returncode == 0, stopped.stderr
 
 
-@pytest.mark.requirement("REQ-040", "REQ-059", "REQ-155")
+@pytest.mark.requirement("REQ-040", "REQ-059", "REQ-155", "REQ-264")
 def test_periodic_sampler_executes_in_real_worker_processes(tmp_path):
-    """Wire serialisation retains topology and canonical worker outputs."""
+    """Wire serialisation retains topology and the model's coordinate precision."""
     config_path = tmp_path / "periodic-workers.toml"
     _write_batch_config(config_path)
     _cli(config_path, "up")
     try:
-        model = make_periodic_model()
+        model = make_periodic_model(base_dtype=jnp.float64)
         runner = DistributedNestedSampler(
             model=model,
             coordinator_port=load_runtime_config(config_path).network.port,
@@ -1003,6 +1003,7 @@ def test_periodic_sampler_executes_in_real_worker_processes(tmp_path):
         for value in jax.tree.leaves(checkpoint.state.samples.U_samples):
             # [N, ...] workers always return the canonical half-open chart.
             value = value[:num_samples]
+            assert value.dtype == jnp.float64
             assert jnp.all(value >= 0.0)
             assert jnp.all(value < 1.0)
     finally:
