@@ -14,7 +14,8 @@ Full collection checks that every requirement has a collected unit test, each un
 
 - `tests/` contains the deterministic unit and regression suite.
 - `reviewer_autochecks/` audits the full collection on pull requests.
-- The existing pre-release workflow entry point invokes the same pytest requirement audit.
+- Every Python version in CI runs the unit suite with `--check-requirements`.
+  The same check covers both feature and release pull requests.
 - `system_tests/` exercises composed public APIs against specifications in `docs/design/system_tests/` on release pull requests.
 - `demos/` contains executable examples run after integration into develop.
 - `benchmarks/` describes accuracy and performance measurements on controlled hardware.

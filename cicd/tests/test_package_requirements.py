@@ -3,7 +3,6 @@
 import ast
 import csv
 import inspect
-import json
 import re
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -111,48 +110,61 @@ def test_run_defaults_and_bounded_evidence_execution():
 @pytest.mark.requirement("REQ-124", "REQ-128", "REQ-129", "REQ-130", "REQ-131", "REQ-132",
                          "REQ-133", "REQ-134", "REQ-145")
 def test_benchmark_report_uses_measured_paired_runs_and_separate_modes():
-    from benchmarks.issue_247.summarise import summarise
+    from benchmarks.report import evidence_stats
 
-    archive = ROOT / "benchmarks/issue_247"
-    measured = []
-    for version, prefix in (("final_comparison", "current"), ("final_v2", "v2-pypi")):
-        for mode in ("on", "off"):
-            path = archive / "results" / version / f"{prefix}_spike_slab_{mode}.jsonl"
-            rows = [json.loads(line) for line in path.read_text().splitlines() if line.startswith("{")]
-            assert {row["seed"] for row in rows} == set(range(30))
-            assert all(row["phantoms"] == (mode == "on") for row in rows)
-            assert all(row["root_degree"] > 0 and row["num_slices"] > 0 and row["dlogZ"] > 0 for row in rows)
-            assert all(row["likelihood_evaluations"] > 0 and row["run_s"] > 0 for row in rows)
-            measured.extend(rows)
-    # The published comparisons must match the budget for each implementation.
-    for field in ("root_degree", "num_slices", "dlogZ"):
-        assert len({row[field] for row in measured}) == 1
-    table = summarise(measured)
-    assert "RMSE" in table and "gate active" in table and "spike_slab" in table
-    assert (archive / "diagnostics/spike_slab_seed_16_cornerplot.png").is_file()
-    assert (archive / "diagnostics/spike_slab_seed_16_diagnostics.png").is_file()
+    with (ROOT / "cicd/testing/data/spike_slab.csv").open() as stream:
+        measured = list(csv.DictReader(stream))
+    # Reproduce the four 8D Spike-Slab rows published in the #247 release report.
+    for impl, rmse in (("current", (0.2783, 0.2756)), ("v2-pypi", (0.3053, 0.2794))):
+        for enabled in (False, True):
+            rows = [r for r in measured if r["implementation"] == impl
+                    and r["phantoms"] == str(enabled)]
+            assert [int(r["seed"]) for r in rows] == list(range(30))
+            assert all(int(r["root_degree"]) == 240 and int(r["num_slices"]) == 40 for r in rows)
+            assert all(float(r["dlogZ"]) == pytest.approx(np.log1p(1e-3)) for r in rows)
+            assert all(int(r["likelihood_evaluations"]) > 0 and float(r["run_s"]) > 0 for r in rows)
+            assert all(int(r["num_retained_phantoms"]) == 8 * enabled for r in rows)
+            assert all((int(r["phantom_samples"]) > 0) == enabled for r in rows)
+            if impl == "current":
+                assert all((int(r["phantom_gate_active_blocks"]) > 0) == enabled for r in rows)
+                expected = 0.2767
+            else:
+                expected = 0.2790 if enabled else 0.3033
+            errors = np.array([float(r["log_Z_error"]) for r in rows])
+            assert np.sqrt(np.mean(errors**2)) == pytest.approx(expected, abs=0.00005)
+            stats = evidence_stats(
+                np.array([float(r["mc_log_Z_error"]) for r in rows]),
+                np.array([float(r["mc_log_Z_std"]) for r in rows]),
+            )
+            assert stats["rmse"] == pytest.approx(rmse[enabled], abs=0.00005)
+    archive = (ROOT / "benchmarks/history.md").read_text()
+    for plot in ("cornerplot", "diagnostics"):
+        assert f"diagnostics/spike_slab_seed_16_{plot}.png" in archive
 
 
 @pytest.mark.requirement("REQ-127", "REQ-128")
 def test_standard_ridge_coverage_records_independent_trees():
-    path = ROOT / "benchmarks/issue_312/reflection_coverage.csv"
+    path = ROOT / "cicd/testing/data/ridge_coverage.csv"
     with path.open() as stream:
         rows = list(csv.DictReader(stream))
     assert [int(r["seed"]) for r in rows] == list(range(30))
-    for mode in ("classic", "classic_mc", "phantom"):
+    for mode, count in (("classic", 21), ("classic_mc", 21), ("phantom", 13)):
         assert all(float(row[f"{mode}_sd"]) > 0 for row in rows)
+        assert sum(abs(float(r[f"{mode}_log_z"])) <= 2 * float(r[f"{mode}_sd"])
+                   for r in rows) == count
     assert all(0 <= float(row["peak_gap"]) and int(row["calls"]) > 0 for row in rows)
 
     # Compare complete matched cohorts. The release seed is a separate check
     # and cannot also contribute to the empirical coverage of the defaults.
-    with path.with_name("reflection_defaults.csv").open() as stream:
+    with path.with_name("ridge_defaults.csv").open() as stream:
         study = list(csv.DictReader(stream))
-    for cycles in (9, 18, 24, 36, 72):
-        seeds = [
-            int(r["seed"]) for r in study
-            if r["phase"] == "validation" and int(r["num_cycles"]) == cycles
-        ]
-        assert sorted(seeds) == list(range(100, 130))
+    for cycles, classic, mc in ((9, .888, .889), (18, .512, .512), (24, .503, .504),
+                                (36, .406, .404), (72, .387, .387)):
+        cohort = [r for r in study if r["phase"] == "validation" and int(r["num_cycles"]) == cycles]
+        assert sorted(int(r["seed"]) for r in cohort) == list(range(100, 130))
+        for field, expected in (("classic_log_z", classic), ("classic_mc_log_z", mc)):
+            errors = np.array([float(r[field]) for r in cohort])
+            assert np.sqrt(np.mean(errors**2)) == pytest.approx(expected, abs=0.0005)
     (standard,) = [r for r in study if r["phase"] == "standard"]
     sampler = ReflectionSampler()._resolve_dimension(DIMENSION)
     assert int(standard["seed"]) == 42
@@ -165,8 +177,7 @@ def test_standard_ridge_coverage_records_independent_trees():
                          "REQ-144", "REQ-146")
 def test_ci_selects_review_release_and_demo_workflows():
     workflow = (ROOT / ".github/workflows/unittests.yml").read_text()
-    assert "pytest -s cicd/tests" in workflow
-    assert "cicd/pre_release_autochecks/check_all_invariants_covered.py" in workflow
+    assert "pytest -s cicd/tests --check-requirements" in workflow
     assert "pytest cicd/reviewer_autochecks" in workflow
     for version in ("3.10", "3.11", "3.12", "3.13", "3.14"):
         assert f'"{version}"' in workflow

@@ -565,7 +565,7 @@ def test_nonroot_start_reservation_is_not_bounded_by_batch_width():
     assert reservation_counts == [2, 4, 6, 8, 10, 0]
 
 
-@pytest.mark.requirement("REQ-081", "REQ-098")
+@pytest.mark.requirement("REQ-081", "REQ-098", "REQ-251")
 def test_start_seed_reservations_rehash_exactly_when_storage_grows():
     """Compact coordination storage grows without dropping identities."""
     sample_capacity = 64
@@ -625,6 +625,14 @@ def test_start_seed_reservations_rehash_exactly_when_storage_grows():
     grown = schedule.resize_start_seed_reservations(2 * original_size)
     assert grown.start_seed_reservation_idx.shape == (2 * original_size,)
     assert int(grown.num_published_start_seeds) == len(seed_indices)
+    # A new generation at the same capacity reuses the compiled rehash.
+    # All of the previous generation's reservations must be absent.
+    following = dataclasses.replace(
+        schedule, current_start_group=schedule.current_start_group + 1,
+    )
+    with jax.no_tracing():
+        empty = following.resize_start_seed_reservations(2 * original_size)
+    assert np.all(np.asarray(empty.start_seed_reservation_idx) == -1)
     for seed_idx in seed_indices:
         assert bool(depth._seed_reservation_contains(
             grown.start_seed_reservation_idx,

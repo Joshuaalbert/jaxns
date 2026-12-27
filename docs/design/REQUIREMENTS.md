@@ -406,6 +406,12 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   commits.
 - **REQ-146** Benchmark programs are not ordinary unit tests and do not make a pull request fail
   solely because shared-runner wall time fluctuates.
+- **REQ-263** The performance suite crosses uniform and evidence-improving allocation with
+  default slice and reflection sampling. Report separate bias and RMSE on high-dimensional
+  curved, weak-mode and many-mode targets, total evaluations to an explicit uncertainty goal,
+  and warm single-process and distributed wall time on those same challenging targets with
+  inexpensive likelihoods. Pair seeds across settings and runners, report missed goals and
+  show evidence and posterior errors alongside timing.
 
 ## Model And Configuration Ownership
 

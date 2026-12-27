@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -159,6 +160,29 @@ def _insert_seed_reservation(
     return reservation_idx, reservation_group
 
 
+@partial(jax.jit, static_argnames=("size",))
+def _rehash_seed_reservations(
+        old_idx: IntArray,
+        old_group: IntArray,
+        group: IntArray,
+        size: int,
+) -> tuple[IntArray, IntArray]:
+    """Reuse the compiled loop when another contour grows the same tables."""
+    # Host-side growth used to create a fresh scan closing over each schedule.
+    # Only the table shapes specialize this computation. Pass identities and
+    # generation as data so repeated runs reuse code without reusing reservations.
+    def rehash(slot, tables):
+        return jax.lax.cond(
+            old_group[slot] == group,
+            lambda pair: _insert_seed_reservation(old_idx[slot], group, *pair),
+            lambda pair: pair,
+            tables,
+        )
+
+    empty = jnp.full((size,), -1, old_idx.dtype), jnp.zeros((size,), old_group.dtype)
+    return jax.lax.fori_loop(0, old_idx.shape[0], rehash, empty)
+
+
 def _seed_reservation_contains(
         reservation_idx: IntArray,
         reservation_group: IntArray,
@@ -310,44 +334,11 @@ class ThreadSchedule(PureDataclassPytree):
             return self
         if size & (size - 1):
             raise ValueError("Seed reservation size must be a power of two.")
-        reservation_idx = jnp.full(
-            (size,),
-            -1,
-            dtype=self.start_seed_reservation_idx.dtype,
-        )  # [V]
-        reservation_group = jnp.zeros(
-            (size,),
-            dtype=self.start_seed_reservation_group.dtype,
-        )  # [V]
-
-        def rehash(slot, carry):
-            current_idx, current_group = carry
-            valid = (
-                self.start_seed_reservation_group[slot]
-                == self.current_start_group
-            )
-
-            def insert(unused):
-                del unused
-                return _insert_seed_reservation(
-                    self.start_seed_reservation_idx[slot],
-                    self.current_start_group,
-                    current_idx,
-                    current_group,
-                )
-
-            return jax.lax.cond(
-                valid,
-                insert,
-                lambda unused: carry,
-                operand=None,
-            )
-
-        reservation_idx, reservation_group = jax.lax.fori_loop(
-            0,
-            current,
-            rehash,
-            (reservation_idx, reservation_group),
+        reservation_idx, reservation_group = _rehash_seed_reservations(
+            self.start_seed_reservation_idx,
+            self.start_seed_reservation_group,
+            self.current_start_group,
+            size,
         )
         return dataclasses.replace(
             self,

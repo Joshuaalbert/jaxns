@@ -165,6 +165,8 @@ Exact-Hessian directions are opt-in through
 `UniDimSliceSampler(num_slices=90, use_exact_hessian=True)`. The sampler
 settings and derivative costs are described in the
 [constrained sampler guide](docs/user-guide/constrained_samplers.rst).
+The [benchmark examples](benchmarks/README.md) compare these defaults on
+curved and multimodal likelihoods and show how to time a local or distributed run.
 
 ```python
 from jaxns.core import NestedSampler
