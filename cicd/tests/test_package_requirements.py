@@ -94,7 +94,7 @@ def test_run_defaults_and_bounded_evidence_execution():
     )
     assert config.root_allocation_degree == 30 * config.dimension
     assert config.sampler.num_slices == 5 * config.dimension
-    assert config.replacement_width == min(config.root_allocation_degree, 10 * config.dimension)
+    assert config.delta_K == config.root_allocation_degree
     assert float(default_depth_condition().dlogZ) == pytest.approx(np.log1p(1e-3))
     assert UniDimSliceSampler(4)._with_periodic((True, False)).initialise_covariance(2) is None
     assert not {"seed_reuse_count", "reparent_count"} & set(NestedSamplerResults.__dataclass_fields__)

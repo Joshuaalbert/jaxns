@@ -90,8 +90,8 @@ def test_benchmark_matrix_uses_runner_defaults_and_real_worker_configs():
         assert runner.root_allocation_degree is None and runner.delta_K is None
         settings = budgets(runner, "distributed" if port else "local")
         assert settings["roots"] == 540 and settings["phantoms"] == 0
-        assert settings["width"] == (None if port else 180)
-        assert settings["delta_K"] == (540 if port or allocation == "uniform" else 180)
+        assert settings["likelihood_batch_size"] is None
+        assert settings["delta_K"] == 540
         assert settings["dlogZ"] == pytest.approx(np.log1p(1e-3))
 
 

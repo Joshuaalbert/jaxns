@@ -87,10 +87,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   artificially capped. Model registration rejects workers whose Python, JAXNS, JAX/JAXLIB, x64, or
   measure-dtype semantics differ from the scientific process. Device platform may differ
   intentionally.
-- **REQ-033** Each worker is one OS process with one configured JAX device and one fixed batch
-  capacity; evidence-backed long-chain groups of at least eight batch ready proposals with
-  `jax.vmap`, while narrower groups retain complete-chain execution and size one is scalar.
-  `jax.lax.map` is never used.
+- **REQ-033** Each worker is one OS process with one configured JAX device and a fixed chain
+  capacity. The sampler may cap the width of a physical model call separately. A single
+  worker lane or a model batch size of one keeps likelihood execution scalar. Larger batches
+  use `jax.vmap`. `jax.lax.map` is never used.
 - **REQ-034** A worker's public name is derived exactly as `{platform}-{device}`; configuration does
   not introduce a second user-selected name for the same physical specialization.
 - **REQ-035** Every worker process sets `XLA_PYTHON_CLIENT_PREALLOCATE=false` before importing JAX
@@ -182,16 +182,11 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-062** One depth epoch is a pure JAX computation suitable for JIT compilation and returns
   control at a depth boundary, capacity boundary, or explicit no-progress boundary.
 - **REQ-063** The compiled depth loop computes allocation gaps, selects parents, selects stationary
-  seeds, reparents seedless work, samples a fixed replacement width, and accepts that work without
-  host callbacks.
-- **REQ-064** Parallel replacement likelihood evaluation uses `jax.vmap`; logical chains continue
-  independently across slice-transition boundaries, and `jax.lax.map` is not used for the
-  replacement batch.
-- **REQ-065** Replacement width is static for a compiled depth epoch, while a validity mask prevents
-  unused lanes from changing scientific state or likelihood counts.
-- **REQ-066** Uniform allocation defaults to one root-population increment per allocation iteration;
-  utility-based allocation defaults to one replacement-width direct gap so ordinary utility rounds
-  do not leave most compiled sampler lanes idle.
+  seeds, reparents seedless work, and commits the planned work without host callbacks.
+- **REQ-064** Ready evaluations use scalar calls at width one and `jax.vmap` for larger
+  batches. Logical chains progress independently across slice-transition boundaries.
+- **REQ-065** Mask inactive lanes out of scientific state and likelihood counts.
+- **REQ-066** All allocation policies default to one root degree of additional allocation.
 - **REQ-067** The depth hot path does not repeatedly sort all stored samples; append-order samples
   are paired with a lightweight likelihood-order index and block reductions.
 - **REQ-068** Sample storage remains append ordered, and derived likelihood order is updated without
@@ -274,8 +269,8 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   individually or in normalized nonnegative weighted combinations.
 - **REQ-095** Allocation utilities use expectation-based block volumes and cumulative reductions
   rather than Monte Carlo evidence draws inside the depth loop.
-- **REQ-096** Work planning selects at most the fixed replacement width of parent contours per depth
-  iteration without a full sort of sample payloads.
+- **REQ-096** Plan eligible thread heads in bounded seed reservation windows without sorting
+  sample payloads or exposing a replacement count as an execution setting.
 - **REQ-097** Stationary seed eligibility is determined from each candidate's likelihood and
   recorded parent contour.
 - **REQ-098** Seed reuse is prevented only among simultaneous children of the same parent contour;
@@ -308,13 +303,11 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   completed, current-generation non-root chains, after at least 150 such replacements. Preserve
   partial windows and settings on compatible resume, independently of phantom retention. Use
   circular distances for periodic coordinates and scale drift and gradient consistently.
-- **REQ-106** Constrained chains are sampled at fixed replacement width and keep stable logical IDs
-  even though their likelihood-evaluation counts differ. Each physical likelihood call is a
-  fixed-width batch of the chains' ready proposals; finished lanes use `U=0.5` filler whose result
-  never enters scientific state or logical evaluation counts.
-- **REQ-107** Short or narrow chain batches retain complete-chain execution until representative
-  evidence shows that continuation bookkeeping is worthwhile; the current evidence-backed boundaries
-  are 32 slice transitions and eight lanes.
+- **REQ-106** Logical IDs and random streams are independent of the local runner's
+  `likelihood_batch_size`. Apply that cap to ready evaluations including roots, gradients
+  and Hessians. Discard filler results from scientific state, tuning and counts.
+- **REQ-107** Scheduled built-in samplers resume independent chains and refill finished
+  slots from queued work. Keep scalar and complete-chain reference implementations.
 - **REQ-108** Continuation batching preserves every chain's scalar PRNG stream, strict parent
   contour, stationary seed, generated phantom order, classic child, and logical likelihood count.
 - **REQ-109** Retained phantoms are the earliest generated intermediate states of a chain, are
@@ -352,8 +345,8 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 ## Defaults And Scientific Comparability
 
 - **REQ-122** Unless explicitly overridden, root out-degree is thirty times unit-hypercube
-  dimensionality, slice transitions are five times dimensionality, and replacement width is at most
-  the root degree and targets ten times dimensionality.
+  dimensionality and slice transitions are five times dimensionality. Preserve the internal
+  seed reservation horizon of the smaller of root degree and ten times dimensionality.
 - **REQ-123** Default evidence stopping uses `log1p(1e-3)` so v2 and v3 scientific comparisons use
   the same remaining-evidence condition.
 - **REQ-124** Benchmark comparisons explicitly report and match termination condition, root or

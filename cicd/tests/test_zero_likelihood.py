@@ -25,7 +25,6 @@ def test_zero_likelihood_prior_mass_is_retained_in_evidence(zero_log_likelihood)
     runner = NestedSampler(
         model=Model(half_prior_model),
         root_allocation_degree=1024,
-        replacement_width=8,
         max_samples=2048,
     )
     state = runner.initialise(
@@ -112,7 +111,6 @@ def test_zero_plateau_survives_allocation_and_checkpoint_round_trip(
     runner = NestedSampler(
         model=Model(half_prior_model),
         root_allocation_degree=128,
-        replacement_width=8,
         delta_K=128,
         max_samples=2048,
         collect_phantom_samples=True,

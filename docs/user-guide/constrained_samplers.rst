@@ -16,6 +16,41 @@ controls where the runner requests replacements.
        allocation_target={"uniform": 1, "evidence_improving": 2, "posterior_improving": 1},
    )
 
+Choosing a likelihood batch size
+--------------------------------
+
+Choose the number of simultaneous model calls on the local runner.
+
+.. code-block:: python
+
+   runner = NestedSampler(
+       model=model, sampler=ReflectionSampler(), likelihood_batch_size=4,
+   )
+
+The same option works for ordinary slices and exact Hessians. With ``None``
+the local runner uses up to eight proposals per call and 32 for prior draws.
+A positive integer caps each group, including gradients and Hessians.
+Set it to one to call the model directly and keep ``jax.lax.cond`` branches
+lazy. Larger groups use ``vmap``. Distributed workers own their execution
+settings.
+
+The planner reserves eligible seeds in a fixed order. Its internal window
+of up to ten times the dimension preserves the seed selection schedule.
+Independent chains progress through their own chords and differentiated
+stages. A finished slot takes the next queued chain and the runner restores
+the original order before committing results. With ten ready points and
+a cap of four the device evaluates three groups
+of four. The last two slots use the cube midpoint and their results are
+discarded. Reported counts include only the ten requested evaluations.
+Seeds, random streams, acceptance rules, phantom order and adaptation
+windows are unchanged. Floating-point reductions can round differently at
+different widths, especially close to a contour.
+
+Compare warmed wall times on your model. Small batches reduce wasted calls
+and temporary memory, but add indexing and loop work and may underuse a GPU.
+Cheap models can run faster at full width. See the
+`fixed-request benchmark <https://github.com/Joshuaalbert/jaxns/blob/develop/benchmarks/ready_proposals.md>`_.
+
 Whitened slice directions
 -------------------------
 

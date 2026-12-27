@@ -11,7 +11,9 @@ from jax import numpy as jnp
 from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
 from jaxns.samples import PhantomSamples, SeedPoint
-from jaxns.sampling.prior import sample_prior
+from jaxns.sampling.continuation import run_chains
+from jaxns.sampling.evaluation import evaluate_ready
+from jaxns.sampling.prior import sample_prior_batch
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
@@ -30,6 +32,7 @@ def evaluate_request(
         *,
         args=(),
         params=None,
+        likelihood_batch_size: int | None = None,
 ) -> LikelihoodEvaluation:
     """Evaluate likelihoods without involving constrained-chain state."""
 
@@ -40,14 +43,11 @@ def evaluate_request(
             params=params,
         ).astype(mp_policy.measure_dtype)
 
-    batch_size = jax.tree.leaves(request.U_samples)[0].shape[0]
-    if batch_size == 1:
-        log_likelihoods = evaluate_one(
-            jax.tree.map(lambda values: values[0], request.U_samples)
-        )[None]
-    else:
-        log_likelihoods = jax.vmap(evaluate_one)(request.U_samples)
-    return LikelihoodEvaluation(log_likelihoods=log_likelihoods)
+    width = jax.tree.leaves(request.U_samples)[0].shape[0]
+    return LikelihoodEvaluation(log_likelihoods=evaluate_ready(
+        evaluate_one, request.U_samples, jnp.ones(width, bool),
+        jnp.zeros(width, mp_policy.measure_dtype), likelihood_batch_size,
+    ))
 
 
 def sample_complete_chains(
@@ -114,6 +114,7 @@ def sample_request(
         model: Model,
         args=(),
         params=None,
+        likelihood_batch_size: int | None = None,
 ) -> ConstrainedSampleBatch:
     """Execute one local or worker-side constrained-sampling batch.
 
@@ -151,11 +152,10 @@ def sample_request(
     )
 
     def draw_roots(unused):
-        U, log_L, num_evals = jax.vmap(
-            lambda key, valid: sample_prior(
-                key, model, args, params, valid=valid,
-            )
-        )(request.keys, from_root)
+        U, log_L, num_evals = sample_prior_batch(
+            request.keys, model, args, params, valid=from_root,
+            likelihood_batch_size=likelihood_batch_size or 32,
+        )
         return dataclasses.replace(
             empty, U_samples=U, log_likelihoods=log_L,
             num_likelihood_evaluations=num_evals,
@@ -179,20 +179,22 @@ def sample_request(
             seed_points=jax.tree.map(fill, request.seed_points),
             seed_ids=fill(request.seed_id_array()),
         )
-        sampled = sampler.get_samples(
-            chains, model=model, args=args, params=params,
-        )
+        if sampler._continuation() is not None and width > 1:
+            sampled = run_chains(
+                sampler, chains, model=model, args=args, params=params,
+                likelihood_batch_size=likelihood_batch_size, retain_coordinates=False,
+            )
+        else:
+            sampled = sampler.get_samples(chains, model=model, args=args, params=params)
         if sampled.phantom_samples.valid_mask.shape != (width,):
             raise ValueError("Phantom validity must be one scalar per chain.")
         return dataclasses.replace(
             sampled,
             # Custom samplers may count in int32. Scheduled prior and chain
             # branches share the run's count dtype, as stored samples do.
-            num_likelihood_evaluations=(
-                sampled.num_likelihood_evaluations.astype(
-                    mp_policy.count_dtype,
-                )
-            ),
+            num_likelihood_evaluations=jnp.where(
+                chain_valid, sampled.num_likelihood_evaluations, 0,
+            ).astype(mp_policy.count_dtype),
             phantom_samples=dataclasses.replace(
                 sampled.phantom_samples,
                 U_samples=None,

@@ -191,9 +191,8 @@ Save a full state for continuation; result objects are intended for analysis.
        the state.
 
 For users of earlier v3 development snapshots, ``root_allocation_degree``
-replaces ``target_num_live_points``, and ``replacement_width`` replaces the
-local runner's ``shell_size``. The former controls initial scientific
-resolution; the latter controls execution batching. Distributed workers own
+replaces ``target_num_live_points``. Drop ``shell_size`` and ``replacement_width``.
+Set ``likelihood_batch_size`` on the local runner. Distributed workers own
 their own batch widths. Evidence draws use ``sample_evidence`` and the Boolean
 ``phantom_conditioning`` argument, replacing older MC/shrinkage spellings and
 a string ``conditioning`` argument.

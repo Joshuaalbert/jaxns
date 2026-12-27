@@ -71,7 +71,6 @@ def _local_checkpoint(
         depth_condition=runner.depth_condition,
         allocation_target=runner.allocation_target,
         delta_K=config.delta_K,
-        replacement_width=1,
     ).initialise(key)
     return DistributedState(
         state=state,
@@ -552,7 +551,6 @@ def test_reservations_are_planning_data_until_once_only_acceptance():
     state = NestedSampler(
         model=model,
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=6,
         initial_capacity=6,
     ).initialise(jax.random.PRNGKey(1))
@@ -602,7 +600,6 @@ def test_distributed_continuation_returns_to_heap_not_dispatch_window():
     state = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=6,
         initial_capacity=6,
     ).initialise(jax.random.PRNGKey(33))

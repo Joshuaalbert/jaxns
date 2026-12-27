@@ -159,7 +159,7 @@ def test_feedback_tracks_only_reflections_with_or_without_phantoms():
 def test_resume_preserves_reflection_settings_and_partial_window():
     runner = NestedSampler(
         model=TwoDimensionalModel(), sampler=ReflectionSampler(num_cycles=4, num_bounces=2),
-        root_allocation_degree=40, replacement_width=10, initial_capacity=2048,
+        root_allocation_degree=40, initial_capacity=2048,
         collect_phantom_samples=False,
     )
     key = jax.random.PRNGKey(317)

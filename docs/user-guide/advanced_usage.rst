@@ -355,8 +355,9 @@ not an autocorrelation-adjusted independent sample count.
 ``root_allocation_degree`` controls the initial root population. ``delta_K``
 controls the amount of added allocation: a uniform target increment for the
 uniform policy, or the peak additional allocation for a utility policy.
-``replacement_width`` on the local runner and worker batch sizes in a
-distributed run control execution parallelism separately from these scientific
+By default ``delta_K`` equals the root degree for all policies.
+``likelihood_batch_size`` on the local runner and individual worker settings
+control execution parallelism separately from these scientific
 budgets. ``unlimited_samples=True`` allows the sample buffers to grow as needed.
 
 For a fixed mixture, pass a dictionary to the same argument. For example,

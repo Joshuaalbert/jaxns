@@ -50,10 +50,11 @@ def budgets(runner: NestedSampler | DistributedNestedSampler, mode: str) -> dict
         collect_phantom_samples=runner.collect_phantom_samples,
         allocation_target=runner.allocation_target, delta_K=runner.delta_K,
         initial_capacity=runner.initial_capacity, unlimited_samples=runner.unlimited_samples,
-        replacement_width=runner.replacement_width if mode == "local" else None,
     )
     return {
-        "roots": settings.root_allocation_degree, "width": settings.replacement_width,
+        "roots": settings.root_allocation_degree, "likelihood_batch_size": (
+            runner.likelihood_batch_size if mode == "local" else None
+        ),
         "delta_K": settings.delta_K, "max_samples": settings.max_samples,
         "initial_capacity": settings.initial_capacity, "dimension": settings.dimension,
         "kernel": repr(settings.sampler), "phantoms": settings.num_phantom_samples,
