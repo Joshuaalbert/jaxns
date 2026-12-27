@@ -151,6 +151,12 @@ finished = runner.run(key=jax.random.PRNGKey(100))
 result = finished.to_result()
 ```
 
+Each problem, allocation and sampler combination runs in a fresh client
+process. This bounds the amount of compiled code kept in memory and makes
+warm-up costs easier to interpret. The configured worker pool stays up
+throughout. The driver runs the settings sequentially. Within a setting
+all seeds share the same process and compiled programs.
+
 The timer covers `run()` through synchronization of the scientific state,
 including worker registration and transport. It excludes startup, model
 validation, key construction, worker status queries, result conversion,
@@ -160,8 +166,8 @@ during a later run, the driver records the extra warm-up and repeats the
 same seed up to three times. Repeated compilation fails the measurement.
 The report gives median and quartiles in seconds. Compilation and warm-up
 times include all warm-up attempts. Worker compile seconds sum across
-processes and may overlap. Peak RSS is the scientific process high-water
-mark in KiB, including earlier settings run in that process.
+processes and may overlap. Peak RSS is the client process high-water mark
+in KiB, including warm-up and earlier seeds for that setting.
 
 Compare revisions on the same host, devices, precision, seed set and
 worker configuration. Inspect the recorded resolved budgets, particularly

@@ -30,8 +30,16 @@ from jaxns.runtime.config import load_runtime_config
 ])
 def test_default_suites_select_the_same_difficult_targets(suite, options, n):
     argv = ["benchmarks.run", suite, "--output", "raw", "--revision", "test", *options]
-    with patch("sys.argv", argv), patch("benchmarks.run.run_cell") as run:
+    with patch("sys.argv", argv), patch("benchmarks.run.subprocess.run") as launch:
         main()
+    assert launch.call_count == 12
+    with patch("benchmarks.run.run_cell") as run, patch("benchmarks.run.subprocess.run") as child:
+        for call in launch.call_args_list:
+            command = call.args[0]
+            assert command[1:3] == ["-m", "benchmarks.run"] and call.kwargs["check"]
+            with patch("sys.argv", command[2:]):
+                main()
+        child.assert_not_called()
     assert [call.args[1:] for call in run.call_args_list] == list(
         itertools.product(PROBLEMS, ALLOCATIONS, SAMPLERS)
     )
@@ -40,6 +48,26 @@ def test_default_suites_select_the_same_difficult_targets(suite, options, n):
         assert args.suite == suite and args.seeds == n and args.start == 100
         assert args.target == (.2 if suite == "accuracy" else None)
         assert bool(args.config) == bool(options)
+        assert args.output == Path("raw") and args.revision == "test"
+
+
+@pytest.mark.requirement("REQ-145", "REQ-263")
+def test_accuracy_shard_passes_nondefault_arguments_to_each_client():
+    argv = [
+        "benchmarks.run", "accuracy", "--problem", "weak", "--sampler", "reflection",
+        "--plots", "--target", "0.35", "--start", "18", "--seeds", "2",
+        "--output", "cohort 2", "--revision", "test",
+    ]
+    with patch("sys.argv", argv), patch("benchmarks.run.subprocess.run") as launch:
+        main()
+    assert launch.call_count == 2
+    for call, allocation in zip(launch.call_args_list, ALLOCATIONS, strict=True):
+        with patch("sys.argv", call.args[0][2:]), patch("benchmarks.run.run_cell") as run:
+            main()
+        settings, problem_name, policy, sampler = run.call_args.args
+        assert (problem_name, policy, sampler) == ("weak", allocation, "reflection")
+        assert settings.start == 18 and settings.seeds == 2
+        assert settings.target == .35 and settings.plots and settings.output == Path("cohort 2")
 
 
 @pytest.mark.requirement("REQ-124", "REQ-145", "REQ-263")

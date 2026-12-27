@@ -250,13 +250,32 @@ def main() -> None:
         parser.error("--plots applies to accuracy only.")
     if args.revision is None:
         args.revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if args.problem and args.allocation and args.sampler:
+        run_cell(args, args.problem, args.allocation, args.sampler)
+        return
+
+    # A long sweep can exhaust the process's memory mappings for LLVM code.
+    # Start a fresh client per setting and keep the worker pool running.
+    # Run sequentially to avoid contention between measurements.
     problems = (args.problem,) if args.problem else PROBLEMS
     for name, allocation, sampler in itertools.product(
         problems,
         (args.allocation,) if args.allocation else ALLOCATIONS,
         (args.sampler,) if args.sampler else SAMPLERS,
     ):
-        run_cell(args, name, allocation, sampler)
+        command = [
+            sys.executable, "-m", "benchmarks.run", args.suite,
+            "--problem", name, "--allocation", allocation, "--sampler", sampler,
+            "--output", str(args.output), "--start", str(args.start),
+            "--seeds", str(args.seeds), "--revision", args.revision,
+        ]
+        if args.target is not None:
+            command.extend(["--target", str(args.target)])
+        if args.config:
+            command.extend(["--config", str(args.config)])
+        if args.plots:
+            command.append("--plots")
+        subprocess.run(command, check=True)
 
 
 if __name__ == "__main__":
