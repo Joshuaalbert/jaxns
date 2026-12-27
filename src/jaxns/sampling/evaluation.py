@@ -30,6 +30,9 @@ def evaluate_ready(
     """
     width = ready.shape[0]
     size = min(batch_size or width, width)
+    # An eager worker or reference client can supply NumPy buffers.
+    # Stage them once so the dynamic gather below also works outside jit.
+    proposals = jax.tree.map(jnp.asarray, proposals)
 
     def run(points):
         if size == 1:
