@@ -101,3 +101,7 @@ class EvaluationBatch(NamedTuple):
             return fn(points)
         mask = self.valid if ready is None else ready
         return evaluate_ready(fn, points, mask, output, self.size)
+
+
+# The reference policy has no dynamic leaves and is safe to share across traces.
+SCALAR = EvaluationBatch()

@@ -13,7 +13,7 @@ from jax import random
 
 from jaxns.mixed_precision import mp_policy
 from jaxns.pytree import TreeField
-from jaxns.sampling.evaluation import EvaluationBatch
+from jaxns.sampling.evaluation import SCALAR, EvaluationBatch
 from jaxns.types import FloatArray, IntArray, PRNGKey, UType
 
 
@@ -259,7 +259,7 @@ def _new_proposal(
     log_likelihood_fn: Callable[[UType], FloatArray],
     periodic: tuple[bool, ...] = (),
     *,
-    batch: EvaluationBatch = EvaluationBatch(),
+    batch: EvaluationBatch = SCALAR,
 ) -> tuple[TreeField[UType], FloatArray, IntArray]:
     """Complete one chord, scheduling only the still-rejected proposals."""
 

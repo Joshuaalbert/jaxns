@@ -9,7 +9,11 @@ import pytest
 
 from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
 from jaxns.samples import SeedPoint
-from jaxns.sampling.batching import evaluate_request, sample_complete_chains, sample_request
+from jaxns.sampling.batching import (
+    evaluate_request,
+    sample_complete_chains,
+    sample_request,
+)
 from jaxns.sampling.covariance import DirectionContext
 from jaxns.sampling.evaluation import evaluate_ready
 from jaxns.sampling.protocol import ConstrainedSampleRequest, LikelihoodRequest
@@ -136,8 +140,16 @@ def test_scalar_packing_executes_exact_logical_work_including_mixed_roots(sample
             return jax.random.uniform(key, (2,))
 
         def log_likelihood(self, u, args=(), params=None):
-            jax.debug.callback(lambda _: calls.append(1), u[0])
-            return -jnp.sum((u - 0.5) ** 2)
+            def left(x):
+                jax.debug.callback(lambda _: calls.append("left"), x[0])
+                return -jnp.sum((x - 0.5) ** 2)
+
+            def right(x):
+                jax.debug.callback(lambda _: calls.append("right"), x[0])
+                return -jnp.sum((x - 0.5) ** 2)
+
+            # A vmap over either root or chain likelihoods runs both callbacks.
+            return jax.lax.cond(u[0] < 0.5, left, right, u)
 
     request = ConstrainedSampleRequest(
         keys=jax.random.split(jax.random.PRNGKey(43), 5),

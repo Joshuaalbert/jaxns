@@ -9,7 +9,7 @@ from jax import random
 
 from jaxns.mixed_precision import mp_policy
 from jaxns.pytree import TreeField
-from jaxns.sampling.evaluation import EvaluationBatch
+from jaxns.sampling.evaluation import SCALAR, EvaluationBatch
 from jaxns.sampling.slice import _new_proposal
 
 Likelihood = Callable[[jax.Array], jax.Array]
@@ -57,7 +57,7 @@ def hessian_slice_chain(
     peak: jax.Array | None,
     effective_dimension: int | None,
     *,
-    batch: EvaluationBatch = EvaluationBatch(),
+    batch: EvaluationBatch = SCALAR,
 ) -> tuple[jax.Array, jax.Array, jax.Array, tuple[jax.Array, jax.Array]]:
     """Sample full chords and correct the direction law at both endpoints."""
     hessian = jax.hessian(likelihood)
@@ -143,7 +143,7 @@ def midpoint_trajectory(
     periodic: tuple[bool, ...] = (),
     *,
     velocity_scale: jax.Array | None = None,
-    batch: EvaluationBatch = EvaluationBatch(),
+    batch: EvaluationBatch = SCALAR,
 ) -> tuple[jax.Array, jax.Array]:
     """Compose fixed half drifts and norm-preserving midpoint reflections."""
     @batch.per_chain

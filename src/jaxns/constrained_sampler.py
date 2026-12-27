@@ -14,10 +14,7 @@ from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
 from jaxns.pytree import PureDataclassPytree, TreeField
 from jaxns.samples import PhantomSamples, SeedPoint
-from jaxns.sampling.batching import (
-    packed_results,
-    sample_complete_chains as _sample_complete_chains,
-)
+from jaxns.sampling.batching import packed_results, sample_complete_chains
 from jaxns.sampling.continuation import (
     _continue_slice_chains,
 )
@@ -27,7 +24,7 @@ from jaxns.sampling.covariance import (
     empty_covariance,
     population_direction,
 )
-from jaxns.sampling.evaluation import EvaluationBatch, validate_batch_size
+from jaxns.sampling.evaluation import SCALAR, EvaluationBatch, validate_batch_size
 from jaxns.sampling.gradient import hessian_slice_chain, midpoint_trajectory
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
@@ -140,7 +137,7 @@ class AbstractSampler(ABC):
         Subclasses may override this when they can preserve their scalar law
         while scheduling likelihood evaluations more efficiently.
         """
-        return _sample_complete_chains(
+        return sample_complete_chains(
             self,
             request,
             model=model,
@@ -337,7 +334,7 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
         long_batch = width >= MIN_CONTINUATION_CHAINS and self.num_slices >= MIN_CONTINUATION_SLICES
         if not self.use_exact_hessian and (pack or long_batch):
             return _continue_slice_chains(self, request, model=model, args=args, params=params)
-        return _sample_complete_chains(self, request, model=model, args=args, params=params)
+        return sample_complete_chains(self, request, model=model, args=args, params=params)
 
     def get_sample(
         self,
@@ -362,7 +359,7 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
 
     def _get_sample_in_context(
         self, key, log_L_constraint, seed_point, context, seed_id, *, model, args, params,
-        batch: EvaluationBatch = EvaluationBatch(),
+        batch: EvaluationBatch = SCALAR,
     ):
         def likelihood(u):
             return model.log_likelihood(u, args=args, params=params)
@@ -566,7 +563,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
         self, request: ConstrainedSampleRequest, *, model: Model, args=(), params=None,
     ) -> ConstrainedSampleBatch:
         if self.likelihood_batch_size is None or request.valid.shape[0] == 1:
-            return _sample_complete_chains(self, request, model=model, args=args, params=params)
+            return sample_complete_chains(self, request, model=model, args=args, params=params)
         sampled = self._sample_chain(
             request.keys, request.log_L_constraints, request.seed_points,
             request.directions, request.seed_ids, model=model, args=args, params=params,
@@ -592,7 +589,7 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
     def _sample_chain(
         self, key: jax.Array, log_L_constraint: FloatArray, seed_point: SeedPoint,
         context: DirectionContext | None, seed_id: IntArray | None, *, model: Model, args, params,
-        batch: EvaluationBatch = EvaluationBatch(),
+        batch: EvaluationBatch = SCALAR,
     ) -> tuple[tuple[UType, FloatArray, IntArray, PhantomSamples], ReflectionStats | None]:
         point, unravel = batch.flatten_points(seed_point.U0)
         # Direct calls lack the runner's resolved configuration. The flattened

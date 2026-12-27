@@ -63,14 +63,14 @@ def measure(kernel, data, channels: int, repeats: int, census: bool) -> None:
             start = time.perf_counter()
             jax.block_until_ready(program(data))
             times.append(time.perf_counter() - start)
-    print(json.dumps(dict(
-        sampler=repr(kernel), channels=channels, width=len(data.valid), compile_s=compile_s,
-        temp_bytes=None if memory is None else memory.temp_size_in_bytes,
-        logical=int(result.num_likelihood_evaluations.sum()),
-        physical=len(calls) if census else None,
-        median_s=statistics.median(times) if times else None,
-        checksum=float(np.sum(result.log_likelihoods)),
-    )), flush=True)
+    print(json.dumps({
+        "sampler": repr(kernel), "channels": channels, "width": len(data.valid), "compile_s": compile_s,
+        "temp_bytes": None if memory is None else memory.temp_size_in_bytes,
+        "logical": int(result.num_likelihood_evaluations.sum()),
+        "physical": len(calls) if census else None,
+        "median_s": statistics.median(times) if times else None,
+        "checksum": float(np.sum(result.log_likelihoods)),
+    }), flush=True)
 
 
 if __name__ == "__main__":
