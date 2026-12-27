@@ -13,7 +13,6 @@ from cicd.tests.stiff_ridge import DIMENSION, PEAK_LOG_L, ridge_log_likelihood
 from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
 from jaxns.samples import SeedPoint
 from jaxns.sampling.batching import sample_complete_chains
-from jaxns.sampling.continuation import run_chains
 from jaxns.sampling.protocol import ConstrainedSampleRequest
 
 
@@ -54,8 +53,12 @@ def measure(kernel, size, data, channels: int, repeats: int, census: bool) -> No
     start = time.perf_counter()
 
     def evaluate(r):
+        if size == -1:
+            return kernel.get_samples(r, model=model)
         if not size:
             return sample_complete_chains(kernel, r, model=model)
+        from jaxns.sampling.continuation import run_chains
+
         return run_chains(kernel, r, model=model, likelihood_batch_size=size)
 
     program = jax.jit(evaluate).lower(data).compile()

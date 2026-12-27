@@ -165,3 +165,81 @@ def test_scalar_packing_executes_exact_logical_work_including_mixed_roots(sample
     counts = np.asarray(result.num_likelihood_evaluations)
     assert counts.tolist()[0:2] == [1, 0] and counts[-1] == 0
     assert counts.sum() == len(calls)
+
+
+@pytest.mark.requirement("REQ-066", "REQ-096", "REQ-106", "REQ-122", "REQ-148")
+@pytest.mark.parametrize("target", [
+    "uniform", "evidence_improving", "posterior_improving",
+    {"uniform": 0.2, "evidence_improving": 0.8},
+])
+def test_allocation_defaults_are_independent_of_execution_settings(target):
+    from cicd.tests.test_core import TwoDimensionalModel
+    from jaxns.distributed_core import DistributedNestedSampler
+
+    model = TwoDimensionalModel()
+    options = {"model": model, "root_allocation_degree": 60, "allocation_target": target}
+    for runner in (
+        NestedSampler(**options, likelihood_batch_size=1),
+        NestedSampler(**options, likelihood_batch_size=32),
+        DistributedNestedSampler(**options, coordinator_port=5555),
+    ):
+        config = runner._resolve_config(model, (), None)
+        assert config.delta_K == 60
+    assert NestedSampler(**options, delta_K=7)._resolve_config(model, (), None).delta_K == 7
+    with pytest.raises(TypeError, match="replacement_width"):
+        NestedSampler(**options, replacement_width=3)
+    with pytest.raises(TypeError, match="likelihood_batch_size"):
+        DistributedNestedSampler(**options, coordinator_port=5555, likelihood_batch_size=1)
+
+
+@pytest.mark.requirement("REQ-063", "REQ-064", "REQ-065", "REQ-106", "REQ-107", "REQ-108")
+@pytest.mark.parametrize("sampler", [
+    UniDimSliceSampler(5),
+    ReflectionSampler(4, num_bounces=3, adapt_velocity=True),
+])
+def test_local_likelihood_width_preserves_planning_and_order(sampler):
+    from cicd.tests.test_core import TwoDimensionalModel
+
+    def run(size):
+        runner = NestedSampler(
+            model=TwoDimensionalModel(), sampler=sampler,
+            root_allocation_degree=17, max_samples=67,
+            likelihood_batch_size=size, collect_phantom_samples=True,
+        )
+        return runner.run(jax.random.PRNGKey(329))
+
+    scalar, packed = run(1), run(5)
+    assert int(scalar.num_samples) == 67
+    for a, b in zip(jax.tree.leaves(scalar.samples), jax.tree.leaves(packed.samples), strict=True):
+        np.testing.assert_allclose(a, b, rtol=1e-11, atol=1e-12)
+
+
+@pytest.mark.requirement("REQ-106", "REQ-108", "REQ-159")
+def test_float32_ridge_matches_isolated_direction_and_chord():
+    """A float32 batched norm must not move a float32 endpoint off a narrow ridge."""
+    from cicd.tests.stiff_ridge import build_ridge_model
+
+    model = build_ridge_model()
+    sampler = UniDimSliceSampler(12, 11, whiten=False)
+    keys = jax.random.split(jax.random.PRNGKey(42), 16)
+    seeds = jax.vmap(model.sample_U)(keys)
+    values = jax.vmap(model.log_likelihood)(seeds)
+    request = ConstrainedSampleRequest(
+        keys, jnp.ones(16, bool), jnp.zeros(16, bool), values - 0.1,
+        SeedPoint(seeds, values),
+    )
+
+    @jax.jit
+    def run(r):
+        return sample_request(sampler, r, model=model, likelihood_batch_size=1)
+
+    batch = run(request)
+    for i in range(16):
+        isolated = run(jax.tree.map(lambda v, i=i: v[i:i + 1], request))
+        np.testing.assert_array_equal(
+            batch.num_likelihood_evaluations[i], isolated.num_likelihood_evaluations[0],
+        )
+        for points, point in zip(
+            jax.tree.leaves(batch.U_samples), jax.tree.leaves(isolated.U_samples), strict=True,
+        ):
+            np.testing.assert_allclose(points[i], point[0], atol=1e-7, rtol=0)

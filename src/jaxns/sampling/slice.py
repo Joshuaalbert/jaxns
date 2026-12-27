@@ -33,8 +33,12 @@ def _sample_direction(key: PRNGKey, u0: TreeField[UType]) -> TreeField[UType]:
     if ndim == 1:
         return u0.ones_like()
     direction = u0.random_normal_like(key)
-    eps = jnp.asarray(1e-6, direction.norm().dtype)
-    norm = jnp.maximum(eps, direction.norm())
+    # A float32 dot product can round differently for a single vector
+    # and a matrix of vectors. A one-ulp change is visible on thin ridges.
+    # Accumulate in the measure precision and retain the cube dtype.
+    dtype = jnp.result_type(*jax.tree.leaves(direction))
+    wide = jax.tree.map(lambda x: x.astype(mp_policy.measure_dtype), direction)
+    norm = jnp.maximum(1e-6, wide.norm()).astype(dtype)
     return direction / norm
 
 

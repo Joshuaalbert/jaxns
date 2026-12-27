@@ -88,7 +88,7 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   measure-dtype semantics differ from the scientific process. Device platform may differ
   intentionally.
 - **REQ-033** Each worker is one OS process with one configured JAX device and a fixed chain
-  capacity. The sampler may cap the width of a physical model call separately. A single
+  capacity. The execution layer can cap a physical model call separately. A single
   worker lane or a model batch size of one keeps likelihood execution scalar. Larger batches
   use `jax.vmap`. `jax.lax.map` is never used.
 - **REQ-034** A worker's public name is derived exactly as `{platform}-{device}`; configuration does

@@ -1,4 +1,4 @@
-"""Reference scalar/vmapped execution for constrained-sampling requests."""
+"""Dispatch prior draws, resumable replacements and scalar reference chains."""
 
 from __future__ import annotations
 
