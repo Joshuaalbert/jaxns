@@ -1340,7 +1340,6 @@ class DistributedNestedSampler:
                         goal_key=goal_key,
                     )
 
-                distributed = self._grow_if_needed(distributed, config)
                 distributed = self._dispatch_threads(
                     client,
                     distributed,
@@ -1629,8 +1628,19 @@ class DistributedNestedSampler:
         # to delta_K would make a one-lane utility run trace delta_K seed lanes
         # and turn seed exclusion into quadratic work with no extra overlap.
         planning_width = max(1, capacity)
+        status = self._status(distributed, config)
+        if bool(status.needs_thread_growth):
+            distributed = self._grow_thread_storage(distributed)
+            status = None
+        elif bool(status.needs_seed_growth):
+            distributed = self._grow_seed_storage(distributed)
+            status = None
+        elif bool(status.needs_growth):
+            distributed = self._grow(distributed, config)
+            status = None
         schedule = distributed.state.scheduler_data
         if schedule is None:
+            status = None
             state = _start_schedule_round(
                 distributed.state,
                 depth_cond,
@@ -1645,6 +1655,7 @@ class DistributedNestedSampler:
                 depth_active=True,
             )
         elif planning_width > schedule.valid.shape[0]:
+            status = None
             reservoir_size = max(
                 planning_width,
                 schedule.seed_reservoir_idx.shape[0],
@@ -1666,14 +1677,21 @@ class DistributedNestedSampler:
         planning_width = distributed.state.scheduler_data.valid.shape[0]
         pending_limit = min(capacity, planning_width)
         free = max(0, pending_limit - len(distributed.pending))
-        while free > 0 and bool(self._status(distributed, config).has_work):
+        while free > 0:
+            # Most refills follow one commit with unchanged storage. Reuse
+            # the growth check only until the next schedule mutation.
+            if status is None:
+                status = self._status(distributed, config)
+            if not bool(status.has_work):
+                break
+            status = None
             # Pending worker requests and newly filled heads are one logical
             # concurrent batch. Carry their exact seed reservations into the
             # next refill so equal-contour work remains without replacement.
             host_seed_idx = np.full(
                 (planning_width,),
                 -1,
-                dtype=np.int32,
+                dtype=mp_policy.index_dtype,
             )
             host_log_L_constraint = np.full(
                 (planning_width,),
@@ -1689,34 +1707,21 @@ class DistributedNestedSampler:
                     task.work.log_L_constraint
                 )[0]
                 host_valid[pending_idx] = True
-            reserved_seed_idx = jnp.asarray(
-                host_seed_idx,
-                dtype=mp_policy.index_dtype,
-            )  # [S]
-            reserved_log_L_constraint = jnp.asarray(
-                host_log_L_constraint,
-                dtype=mp_policy.measure_dtype,
-            )  # [S]
-            reserved_valid = jnp.asarray(
-                host_valid,
-                dtype=mp_policy.bool_dtype,
-            )  # [S]
+            # Pass host arrays straight to the compiled program. Eager JAX
+            # conversions here would stage four separate device transfers.
             prepared = _prepare_task(
                 distributed.state,
                 distributed.reservations,
                 config.sampler,
-                reserved_seed_idx,
-                reserved_log_L_constraint,
-                reserved_valid,
+                host_seed_idx,
+                host_log_L_constraint,
+                host_valid,
                 # This is a seed-stratification window, not an execution
                 # batch. Every valid lane becomes its own transport task.
                 dispatch_width=planning_width,
-                max_threads=jnp.asarray(free, mp_policy.index_dtype),
+                max_threads=np.asarray(free, mp_policy.index_dtype),
                 max_samples=config.max_samples,
             )
-            if not bool(prepared.has_work):
-                break
-            num_tasks = int(prepared.work.num_valid)
             # One transfer per planning window avoids a device synchronization
             # for every scalar task when pickle asks each JAX leaf for bytes.
             (
@@ -1732,6 +1737,9 @@ class DistributedNestedSampler:
                     prepared.terminal_log_L,
                 )
             )
+            num_tasks = int(np.count_nonzero(host_work.valid))
+            if not num_tasks:
+                break
             tasks = tuple(
                 PendingTask(
                     task_id=distributed.next_task_id + lane,
@@ -1803,20 +1811,6 @@ class DistributedNestedSampler:
             distributed.reservations,
             max_samples=config.max_samples,
         )
-
-    def _grow_if_needed(
-            self,
-            distributed: DistributedState,
-            config: ResolvedRunConfig,
-    ) -> DistributedState:
-        status = self._status(distributed, config)
-        if bool(status.needs_thread_growth):
-            return self._grow_thread_storage(distributed)
-        if bool(status.needs_seed_growth):
-            return self._grow_seed_storage(distributed)
-        if bool(status.needs_growth):
-            return self._grow(distributed, config)
-        return distributed
 
     def _grow(
             self,

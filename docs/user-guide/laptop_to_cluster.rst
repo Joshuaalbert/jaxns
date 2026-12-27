@@ -231,6 +231,38 @@ coordinator and nodes, then rerun ``cluster.py`` to load the saved continuation.
 Automatic sample-buffer growth is also enabled on the cluster, so you do not
 need to choose a final sample count in advance.
 
+Measure where the time goes
+---------------------------
+
+For models with expensive branches in ``jax.lax.cond``, start with
+``batch_size = 1``. This keeps the likelihood scalar so only the selected
+branch executes. Larger batches can make both branches run under ``vmap``.
+Workers keep each constrained chain and its retries on the same device.
+Only root likelihoods and whole constrained draws cross the network.
+
+Take two coordinator ``status`` snapshots around a warmed run on a dedicated
+pool. Subtract the counters from the same worker and lease generation.
+
+* ``assignments`` counts completed worker batches. ``assignment_s`` measures
+  dispatch through receipt on the coordinator's clock.
+* ``elapsed_s`` measures worker service from unpacking through result
+  serialization. It includes ``compile_s`` and ``execution_s``, the latter
+  covering the compiled call through the synchronized host result.
+* ``assignment_s - elapsed_s`` estimates the round trip outside worker
+  service, including transport, messaging overhead and waiting for the
+  event loop. This estimate excludes waiting in the queue before dispatch.
+* The top-level ``coordination_s`` measures active time in the coordinator
+  loop, excluding idle polling. It includes routing, scheduling and worker
+  maintenance. It excludes the scientific client's planning and commits.
+
+These clocks overlap. To estimate utilization, divide summed worker
+``elapsed_s`` by worker count times wall time. A lightly utilized pool
+can indicate limited ready work, variable chain lengths or time spent
+waiting to commit results in task order. Concurrent scientific sessions
+share the pool and all of these counters. The
+`worker cost benchmark <https://github.com/Joshuaalbert/jaxns/blob/develop/benchmarks/worker_cost.md>`_
+compares isolated model calls, whole draws and simultaneous runs.
+
 Move back to local sampling
 ---------------------------
 

@@ -46,6 +46,7 @@ from jaxns.sampling.batching import (
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
+    LikelihoodRequest,
 )
 
 
@@ -1238,3 +1239,40 @@ def test_worker_request_uses_scalar_and_vmap_paths_above_strict_contour():
     assert vmapped.log_likelihoods.shape == (2,)
     assert np.all(np.asarray(scalar.log_likelihoods) > -1.0)
     assert np.all(np.asarray(vmapped.log_likelihoods) > -1.0)
+
+
+@pytest.mark.requirement("REQ-033", "REQ-040", "REQ-041", "REQ-165")
+def test_scalar_worker_selects_only_one_model_branch_per_evaluation():
+    observed = []
+
+    class BranchModel:
+        def sample_U(self, key, args=(), params=None):
+            return jax.random.uniform(key)
+
+        def log_likelihood(self, u, args=(), params=None):
+            def left(x):
+                jax.debug.callback(lambda _: observed.append("left"), x)
+                return x
+
+            def right(x):
+                jax.debug.callback(lambda _: observed.append("right"), x)
+                return 1.0 - x
+
+            return jax.lax.cond(u < 0.5, left, right, u)
+
+    model = BranchModel()
+    root = jax.jit(lambda u: evaluate_request(model, LikelihoodRequest(u)))(jnp.array([0.1]))
+    jax.block_until_ready(root)
+    jax.effects_barrier()
+    assert observed == ["left"]
+    observed.clear()
+    request = ConstrainedSampleRequest(
+        keys=jax.random.split(jax.random.PRNGKey(329), 1),
+        valid=jnp.array([True]), from_root=jnp.array([False]),
+        log_L_constraints=jnp.array([0.45]),
+        seed_points=SeedPoint(U0=jnp.array([0.5]), log_L0=jnp.array([0.5])),
+    )
+    result = jax.jit(lambda r: sample_request(UniDimSliceSampler(3), r, model=model))(request)
+    jax.block_until_ready(result)
+    jax.effects_barrier()
+    assert len(observed) == int(result.num_likelihood_evaluations[0])

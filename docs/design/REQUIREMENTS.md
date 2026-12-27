@@ -160,8 +160,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   bounded by heartbeat detection and exact task requeue. A fresh worker instance with the same
   logical identity supersedes and fences any stale lease left by a non-graceful node restart.
 - **REQ-056** Coordinator status exposes node identity, worker identity, device specialization,
-  readiness, busy/draining/dropped state, compile time, execution time, and memory high-water mark
-  without exposing registered scientific model or sampler payloads.
+  readiness, busy/draining/dropped state, compile time, synchronized execution time, and memory
+  high-water mark without exposing registered scientific model or sampler payloads. Report
+  active coordinator time and completed worker assignment counts, round-trip and service
+  durations so transport plus queueing costs can be estimated without aligning node clocks.
 - **REQ-057** The supervisor fairly rotates among registered sessions with dispatchable work; one
   client cannot permanently monopolize every compatible idle worker.
 - **REQ-058** Goal conditions run only at a drained depth boundary; pending results and provisional

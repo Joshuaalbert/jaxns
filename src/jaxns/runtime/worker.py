@@ -283,19 +283,26 @@ def _run(
                         ).compile()
                         compile_s = time.perf_counter() - compile_started
                         record.compiled[operation][width] = compiled
+                    # Time through device_get so asynchronous compute and
+                    # transfers are charged to execution, not serialization.
+                    execution_start = time.perf_counter()
                     batch = jax.device_get(compiled(request))
+                    execution_s = time.perf_counter() - execution_start
                 if not alive.is_set():
                     return
-                results = [
-                    pickle.dumps(
-                        jax.tree.map(
-                            lambda value, index=index: value[index:index + 1],
-                            batch,
-                        ),
-                        protocol=pickle.HIGHEST_PROTOCOL,
-                    )
-                    for index in range(width)
-                ]
+                if width == 1:
+                    results = [pickle.dumps(batch, protocol=pickle.HIGHEST_PROTOCOL)]
+                else:
+                    results = [
+                        pickle.dumps(
+                            jax.tree.map(
+                                lambda value, index=index: value[index:index + 1],
+                                batch,
+                            ),
+                            protocol=pickle.HIGHEST_PROTOCOL,
+                        )
+                        for index in range(width)
+                    ]
                 socket.send_multipart([
                     encode_header(
                         RESULT,
@@ -306,6 +313,7 @@ def _run(
                         lease_id=lease_id,
                         lease_generation=lease_generation,
                         elapsed_s=time.perf_counter() - started,
+                        execution_s=execution_s,
                         compile_s=compile_s,
                         peak_rss_kib=resource.getrusage(
                             resource.RUSAGE_SELF
@@ -419,6 +427,12 @@ def _fence_process(
 
 def _combine_requests(requests, request_type, seed_type, jnp, jax):
     """Stack compatible scalar logical threads into one device call."""
+    if len(requests) == 1 and requests[0].seed_ids is not None:
+        # Host requests already carry the length-one axis. Preserve the
+        # compiled program's canonical seed ID leaf even for legacy callers
+        # without IDs (the path below materializes -1 in that case).
+        return requests[0]
+
     def concatenate(*values):
         return jnp.concatenate(values, axis=0)
 
@@ -445,6 +459,8 @@ def _combine_requests(requests, request_type, seed_type, jnp, jax):
 
 def _combine_likelihood_requests(requests, request_type, jnp, jax):
     """Stack scalar prior-space points for one worker likelihood call."""
+    if len(requests) == 1:
+        return requests[0]
 
     def concatenate(*values):
         return jnp.concatenate(values, axis=0)

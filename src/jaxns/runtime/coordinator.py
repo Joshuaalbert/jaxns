@@ -77,6 +77,8 @@ class WorkerRecord:
 
     __slots__ = (
         "assignment_id",
+        "assignment_s",
+        "assignments",
         "capabilities",
         "compile_s",
         "config",
@@ -84,6 +86,7 @@ class WorkerRecord:
         "draining",
         "dropped",
         "elapsed_s",
+        "execution_s",
         "exit_code",
         "identity",
         "instance_id",
@@ -145,6 +148,9 @@ class WorkerRecord:
         self.peak_rss_kib = 0
         self.compile_s = 0.0
         self.elapsed_s = 0.0
+        self.assignment_s = 0.0
+        self.execution_s = 0.0
+        self.assignments = 0
         self.exit_code: int | None = None
 
 
@@ -240,6 +246,7 @@ class Supervisor:
         self.drains: dict[str, tuple[object, bytes]] = {}
         self.restart_requests: dict[str, dict[str, RestartRequest]] = {}
         self.stopping = False
+        self.coordination_s = 0.0
         self.lock_file = None
 
     def _router(self):
@@ -270,6 +277,9 @@ class Supervisor:
                 # 100 ms event-loop delay.
                 poll_ms = max(1, min(100, int(self.config.batch_wait_s * 1000) + 1))
                 events = dict(self.poller.poll(poll_ms))
+                # Active routing and scheduling time excludes the idle poll.
+                # Worker service can overlap this interval on every device.
+                active_start = time.monotonic()
                 if self.socket in events:
                     self._receive(self.socket)
                 if self.network_socket in events:
@@ -280,6 +290,7 @@ class Supervisor:
                 self._expire_tasks()
                 self._dispatch()
                 self._finish_drains()
+                self.coordination_s += time.monotonic() - active_start
         finally:
             self._shutdown_workers()
             self._cleanup()
@@ -949,33 +960,40 @@ class Supervisor:
             session = self.sessions[session_id]
             if session_id not in worker.registered:
                 continue
-            queued = [
-                session.tasks[task_id]
-                for task_id in tuple(session.queue)
-                if task_id in session.tasks
-                and session.tasks[task_id].state == "queued"
-            ]
-            if not queued:
+            # A root submission can contain thousands of compatible tasks.
+            # Consume just the needed prefix instead of copying and filtering
+            # the entire remaining queue for each worker assignment.
+            selected = []
+            skipped = []
+            inspected = 0
+            for task_id in session.queue:
+                inspected += 1
+                task = session.tasks.get(task_id)
+                if task is None or task.state != "queued":
+                    continue
+                if selected and (
+                    task.batch_group != selected[0].batch_group
+                    or task.operation != selected[0].operation
+                ):
+                    skipped.append(task.task_id)
+                else:
+                    selected.append(task)
+                    if len(selected) == worker.config.batch_size:
+                        break
+            if not selected:
+                session.queue.clear()
                 continue
-            group = queued[0].batch_group
-            operation = queued[0].operation
-            compatible = [
-                task
-                for task in queued
-                if task.batch_group == group and task.operation == operation
-            ]
-            width = min(worker.config.batch_size, len(compatible))
             if (
-                width < worker.config.batch_size
-                and now - compatible[0].queued_s < self.config.batch_wait_s
+                len(selected) < worker.config.batch_size
+                and now - selected[0].queued_s < self.config.batch_wait_s
             ):
+                # Preserve ordering across interleaved direction groups while
+                # waiting. A scalar worker may take the head in this interval.
                 continue
-            selected = tuple(compatible[:width])
-            selected_ids = {task.task_id for task in selected}
-            session.queue = collections.deque(
-                task_id for task_id in session.queue if task_id not in selected_ids
-            )
-            return session, selected
+            for _ in range(inspected):
+                session.queue.popleft()
+            session.queue.extendleft(reversed(skipped))
+            return session, tuple(selected)
         return None
 
     def _complete_tasks(
@@ -996,6 +1014,12 @@ class Supervisor:
             return
         if len(payloads) != len(task_ids):
             raise ValueError("Worker result payload count does not match task IDs.")
+        # Both ends of this interval use the coordinator's clock. Subtracting
+        # worker elapsed time estimates transport plus queueing, including any
+        # delay before the event loop handled the returned frames.
+        worker.assignment_s += time.monotonic() - worker.started_s
+        worker.assignments += 1
+        worker.execution_s += float(header.get("execution_s", 0.0))
         session_id = expected[0][0]
         session = self.sessions[session_id]
         for task_id, payload in zip(task_ids, payloads, strict=True):
@@ -1003,15 +1027,8 @@ class Supervisor:
             task.state = "completed"
             task.completion_group = assignment_id
             task.worker = None
-            task.result_header = encode_header(
-                RESULT,
-                session_id=session_id,
-                task_ids=[task_id],
-                worker_id=worker.worker_id,
-                elapsed_s=header.get("elapsed_s", 0.0),
-                compile_s=header.get("compile_s", 0.0),
-                peak_rss_kib=header.get("peak_rss_kib", 0),
-            )
+            # Successful replay uses the assignment ID and its sibling
+            # payloads. Only failures need a stored per-task header.
             task.result_payload = payload
         # A worker's lanes already synchronize inside one compiled vmap. Send
         # that assignment to the scientific process atomically so result byte
@@ -1269,6 +1286,7 @@ class Supervisor:
             "config_fingerprint": self.config.fingerprint,
             "process_id": os.getpid(),
             "state": "stopping" if self.stopping else "ready",
+            "coordination_s": self.coordination_s,
             "workers": [self._worker_status(worker) for worker in self.workers.values()],
             "sessions": len(self.sessions),
             "queued": sum(
@@ -1325,6 +1343,9 @@ class Supervisor:
             "state": state,
             "exit_code": worker.exit_code,
             "compile_s": worker.compile_s,
+            "execution_s": worker.execution_s,
+            "assignment_s": worker.assignment_s,
+            "assignments": worker.assignments,
             "elapsed_s": worker.elapsed_s,
             "peak_rss_kib": worker.peak_rss_kib,
             "capabilities": worker.capabilities,

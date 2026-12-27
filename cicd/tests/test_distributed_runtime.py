@@ -54,6 +54,7 @@ from jaxns.runtime.node import NodeSupervisor, NodeWorker
 from jaxns.runtime.protocol import (
     ACK,
     CAPACITY,
+    EVALUATE,
     MAX_HEADER_BYTES,
     NODE_HEARTBEAT,
     NODE_HEARTBEAT_ACK,
@@ -63,10 +64,11 @@ from jaxns.runtime.protocol import (
     decode_header,
 )
 from jaxns.runtime.session import WorkerSession
-from jaxns.runtime.worker import _fence_process
+from jaxns.runtime.worker import _combine_likelihood_requests, _combine_requests, _fence_process
 from jaxns.samples import SeedPoint
 from jaxns.sampling.protocol import (
     ConstrainedSampleRequest,
+    LikelihoodRequest,
 )
 from jaxns.state import State
 
@@ -764,6 +766,56 @@ def test_supervisor_rotates_dispatch_fairly_between_sessions():
     assert selected_second[0].session_id == "second"
 
 
+@pytest.mark.requirement("REQ-033", "REQ-039", "REQ-041", "REQ-042")
+def test_scalar_worker_preserves_host_request_and_canonical_seed_ids():
+    points = np.array([[0.2, 0.8]])
+    request = LikelihoodRequest(points)
+    assert _combine_likelihood_requests([request], LikelihoodRequest, jnp, jax) is request
+    common = dict(
+        keys=np.array([[1, 0]], np.uint32), seed_points=SeedPoint(points, np.zeros(1)),
+        valid=np.ones(1, bool), from_root=np.zeros(1, bool), log_L_constraints=-np.ones(1),
+    )
+    with_id = ConstrainedSampleRequest(**common, seed_ids=np.array([9], dtype=np.int32))
+    without_id = ConstrainedSampleRequest(**common)
+
+    def combine(*tasks):
+        return _combine_requests(tasks, ConstrainedSampleRequest, SeedPoint, jnp, jax)
+
+    assert combine(with_id) is with_id
+    np.testing.assert_array_equal(combine(without_id).seed_ids, [-1])
+    np.testing.assert_array_equal(combine(with_id, without_id).seed_ids, [9, -1])
+
+
+@pytest.mark.requirement("REQ-038", "REQ-039", "REQ-048", "REQ-049", "REQ-057")
+def test_group_selection_preserves_interleaved_retries_and_stops_at_capacity():
+    session = SessionRecord("session", "one", b"model", b"client")
+    # A requeued task may have a larger ID than the ordinary FIFO head.
+    for index, group, operation in [
+        (8, "a", SAMPLE), (3, "b", SAMPLE), (5, "a", EVALUATE), (2, "a", SAMPLE),
+    ]:
+        session.tasks[index] = TaskRecord(index, group, operation, str(index), b"payload")
+        session.queue.append(index)
+    supervisor = object.__new__(Supervisor)
+    supervisor.session_order = deque(["session"])
+    supervisor.sessions = {"session": session}
+    supervisor.config = SimpleNamespace(batch_wait_s=1.0)
+    worker = WorkerRecord(WorkerConfig("cpu", "0", 3), None, None, b"worker")
+    worker.registered.add("session")
+    with patch("jaxns.runtime.coordinator.time.monotonic", return_value=session.tasks[8].queued_s):
+        assert supervisor._next_tasks(worker) is None
+    assert list(session.queue) == [8, 3, 5, 2]
+    supervisor.config.batch_wait_s = 0.0
+    _, selected = supervisor._next_tasks(worker)
+    assert [t.task_id for t in selected] == [8, 2]
+    assert list(session.queue) == [3, 5]
+    worker.config = WorkerConfig("cpu", "0", 1)
+    # An invalid entry after the head is left unexamined on a scalar dispatch.
+    session.queue.append(25)
+    _, selected = supervisor._next_tasks(worker)
+    assert [t.task_id for t in selected] == [3]
+    assert list(session.queue) == [5, 25]
+
+
 @pytest.mark.requirement("REQ-092")
 def test_cancel_fences_busy_workers_without_discarding_other_sessions():
     interrupted = SessionRecord("stop", "one", b"model", b"client-one")
@@ -1115,7 +1167,12 @@ def test_real_pool_runs_scalar_vmap_retries_and_cli_lifecycle(tmp_path):
                 client.acknowledge(conformance_id, task_id)
             client.release(conformance_id)
 
-        workers = _status(config_path)["workers"]
+        status = _status(config_path)
+        assert status["coordination_s"] > 0
+        workers = status["workers"]
+        assert workers[0]["assignments"] > 0
+        assert workers[0]["assignment_s"] >= workers[0]["elapsed_s"]
+        assert 0 < workers[0]["execution_s"] <= workers[0]["elapsed_s"]
         assert workers[0]["compile_s"] > 0.0
         compile_before_resume = {
             worker["name"]: worker["compile_s"] for worker in workers
