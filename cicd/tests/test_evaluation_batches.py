@@ -243,3 +243,61 @@ def test_float32_ridge_matches_isolated_direction_and_chord():
             jax.tree.leaves(batch.U_samples), jax.tree.leaves(isolated.U_samples), strict=True,
         ):
             np.testing.assert_allclose(points[i], point[0], atol=1e-7, rtol=0)
+
+
+@pytest.mark.requirement("REQ-101", "REQ-106", "REQ-108")
+def test_float32_isotropic_direction_rounds_after_normalization():
+    """Use the same per-leaf random bits and an independent double precision reference."""
+    from scipy.special import erfinv
+
+    from jaxns.pytree import TreeField
+    from jaxns.sampling.slice import _sample_direction
+
+    template = TreeField((jnp.zeros(1, jnp.float32), jnp.zeros(3, jnp.float32)))
+    keys = jax.random.split(jax.random.PRNGKey(330), 32)
+    directions = jax.jit(jax.vmap(lambda k: _sample_direction(k, template)))(keys)
+    actual = np.concatenate(directions.tree, axis=1)
+    assert actual.dtype == np.float32
+
+    # Check the individual uniforms, including the split between scalar and
+    # vector leaves. A float32 normal promoted just for the norm loses bits here.
+    low = np.nextafter(np.float32(-1), np.float32(0))
+    per_leaf = jax.vmap(lambda k: jax.random.split(k, 2))(keys)
+    uniforms = []
+    for i, leaf in enumerate(template.tree):
+        def draw(k, leaf=leaf):
+            return jax.random.uniform(k, leaf.shape, dtype=leaf.dtype, minval=low, maxval=1)
+
+        uniforms.append(jax.vmap(draw)(per_leaf[:, i]))
+    gaussian = erfinv(np.concatenate(uniforms, axis=1).astype(np.float64))
+    expected = gaussian / np.linalg.norm(gaussian, axis=1, keepdims=True)
+    np.testing.assert_array_equal(actual, expected.astype(np.float32))
+
+
+@pytest.mark.requirement("REQ-064", "REQ-108", "REQ-110", "REQ-203")
+@pytest.mark.parametrize("size", [3, 8])
+def test_phantom_storage_preserves_compiled_likelihood_reductions(size):
+    """Compile with distinct histories so XLA cannot share the model call."""
+    from cicd.tests.test_core import TwoDimensionalModel
+
+    model = TwoDimensionalModel()
+    request = ConstrainedSampleRequest(
+        keys=jax.random.split(jax.random.PRNGKey(42), 8),
+        valid=jnp.ones(8, bool),
+        from_root=jnp.zeros(8, bool),
+        seed_points=SeedPoint(jnp.full((8, 2), 0.5), jnp.full(8, -0.08)),
+        log_L_constraints=jnp.full(8, -0.31),
+        directions=DirectionContext(cholesky=jnp.eye(2)),
+    )
+
+    @jax.jit
+    def run(sampler, work):
+        return sample_request(sampler, work, model=model, likelihood_batch_size=size)
+
+    classic = run(UniDimSliceSampler(10), request)
+    retained = run(UniDimSliceSampler(10, num_phantom_samples=9), request)
+    np.testing.assert_array_equal(classic.U_samples, retained.U_samples)
+    np.testing.assert_array_equal(classic.log_likelihoods, retained.log_likelihoods)
+    np.testing.assert_array_equal(
+        classic.num_likelihood_evaluations, retained.num_likelihood_evaluations,
+    )

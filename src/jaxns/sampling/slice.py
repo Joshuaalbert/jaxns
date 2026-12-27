@@ -32,14 +32,26 @@ def _sample_direction(key: PRNGKey, u0: TreeField[UType]) -> TreeField[UType]:
     ndim = u0.ndim()
     if ndim == 1:
         return u0.ones_like()
-    direction = u0.random_normal_like(key)
-    # A float32 dot product can round differently for a single vector
-    # and a matrix of vectors. A one-ulp change is visible on thin ridges.
-    # Accumulate in the measure precision and retain the cube dtype.
-    dtype = jnp.result_type(*jax.tree.leaves(direction))
-    wide = jax.tree.map(lambda x: x.astype(mp_policy.measure_dtype), direction)
-    norm = jnp.maximum(1e-6, wide.norm()).astype(dtype)
-    return direction / norm
+
+    # Keep the cube's random stream. A float32 inverse error function can
+    # round differently across JAX versions before we even take the norm.
+    # Compute the Gaussian transform and normalization in measure precision
+    # and round only the final unit vector back to the coordinate dtype.
+    def gaussian(k: PRNGKey, x: jax.Array) -> jax.Array:
+        if x.dtype == mp_policy.measure_dtype:
+            return random.normal(k, x.shape, dtype=x.dtype)
+        # The open interval keeps erf_inv finite even for an all-zero draw.
+        low = jnp.nextafter(jnp.asarray(-1, x.dtype), jnp.asarray(0, x.dtype))
+        u = random.uniform(k, x.shape, dtype=x.dtype, minval=low, maxval=1)
+        return jnp.sqrt(2.0) * jax.lax.erf_inv(u.astype(mp_policy.measure_dtype))
+
+    leaves, structure = jax.tree.flatten(u0)
+    keys = random.split(key, len(leaves))
+    direction = jax.tree.unflatten(
+        structure, [gaussian(k, x) for k, x in zip(keys, leaves, strict=True)],
+    )
+    norm = jnp.maximum(1e-6, direction.norm())
+    return jax.tree.map(lambda d, x: (d / norm).astype(x.dtype), direction, u0)
 
 
 def _periodic_tree(

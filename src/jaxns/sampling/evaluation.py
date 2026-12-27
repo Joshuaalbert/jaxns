@@ -36,19 +36,9 @@ def evaluate_ready(
             return evaluate(jax.tree.map(lambda x: x[0], points))[None]
         return jax.vmap(evaluate)(points)
 
-    if size == width:
-        # A single full-width program avoids packing overhead on cheap models.
-        def fill(x):
-            mask = ready.reshape((width,) + (1,) * (x.ndim - 1))
-            return jnp.where(mask, x, jnp.full_like(x, 0.5))
-
-        def full_batch():
-            result = run(jax.tree.map(fill, proposals))
-            mask = ready.reshape((width,) + (1,) * (result.ndim - 1))
-            return jnp.where(mask, result, output)
-
-        return jax.lax.cond(jnp.any(ready), full_batch, lambda: output)
-
+    # Keep the model evaluation in its own packed loop even for a full
+    # batch. Inlining a separate full-width path can change how XLA rounds
+    # a likelihood reduction when phantom history is added to the chain.
     # A prefix sum assigns each ready point a unique slot. The sentinel
     # width reads U=0.5 in the tail and drops the corresponding output.
     slots = jnp.cumsum(ready, dtype=jnp.int32)
