@@ -69,7 +69,7 @@ class AbstractSampler(ABC):
 
     def _continuation(self) -> Continuation | None:
         """Return the resumable implementation, or use the custom scalar fallback."""
-        return
+        return None
 
     @abstractmethod
     def num_phantom(self) -> int:

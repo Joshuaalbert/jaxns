@@ -331,8 +331,8 @@ def run_chains(
             # A sentinel lane is permanently inactive once the queue runs dry.
             ranks = jnp.cumsum(done, dtype=jnp.int32)
             offered = next_id + ranks - 1
-            refill = done & (offered < width)
-            next_ids = jnp.where(done, jnp.minimum(offered, width), ids)
+            refill = done & (offered < limit)
+            next_ids = jnp.where(done, jnp.where(refill, offered, width), ids)
             updated = select_lanes(refill, gather(initial, offered), state)
             return next_ids, jnp.minimum(next_id + ranks[-1], width), updated, results
 
@@ -340,10 +340,13 @@ def run_chains(
             jnp.any(done & (ids < width)), refill_slots, lambda: (ids, next_id, state, output),
         )
 
+    # A short plan can have a large static tail. Stop admitting slots at
+    # the last live task, while still supporting interleaved roots and padding.
+    limit = jnp.max(jnp.where(request.valid, jnp.arange(width, dtype=jnp.int32) + 1, 0))
     indices = jnp.arange(slots, dtype=jnp.int32)
     first = (indices, jnp.int32(slots), gather(initial, indices),
              kernel.results(sampler, request, initial))
     _, _, _, result = jax.lax.while_loop(
-        lambda c: (c[1] < width) | jnp.any(~c[2].done), run, first,
+        lambda c: (c[1] < limit) | jnp.any(~c[2].done), run, first,
     )
     return result

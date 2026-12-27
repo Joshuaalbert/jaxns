@@ -182,7 +182,12 @@ def _advance_reflection(sampler, request, state, evaluate, size):
     # Accumulate complete chords so one late acceptance does not trigger a
     # padded gradient batch at every bounce. Always flush a partial tail.
     waiting = path.waiting | (accepted & (index % sampler.slices_per_cycle == 0))
-    flush = (waiting.sum() >= size) | jnp.all(waiting | state.done)
+    # A worker can have as many resident chains as likelihood slots.
+    # Waiting for a full gradient batch there would recreate a barrier at
+    # every cycle. A final trajectory should always be able to return now.
+    target = min(size, max(1, waiting.size // 2))
+    terminal = waiting & (index == path.keys.shape[1])
+    flush = (waiting.sum() >= target) | jnp.all(waiting | state.done) | jnp.any(terminal)
     bounce = waiting & flush
     rows = jnp.arange(index.size)
     cycle = jnp.maximum(index - 1, 0) // sampler.slices_per_cycle
