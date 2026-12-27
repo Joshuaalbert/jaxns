@@ -56,6 +56,7 @@ from jaxns.runtime.protocol import (
     TASK,
     decode_header,
     encode_header,
+    encode_status,
 )
 
 logger = logging.getLogger(__name__)
@@ -409,7 +410,7 @@ class Supervisor:
                 process_id=os.getpid(),
             ))
         elif command == STATUS:
-            self._send(identity, encode_header(STATUS, **self._status()))
+            self._send(identity, *encode_status(STATUS, **self._status()))
         elif command == CAPACITY:
             session_id = header.get("session_id")
             if session_id is not None and type(session_id) is not str:
@@ -611,7 +612,7 @@ class Supervisor:
         elif command == NODE_STATUS:
             self._send(
                 identity,
-                encode_header(
+                *encode_status(
                     NODE_STATUS,
                     node_id=node_id,
                     workers=[
@@ -795,7 +796,6 @@ class Supervisor:
                 REGISTERED,
                 session_id=session.session_id,
                 capacities=[worker.config.batch_size for worker in registered],
-                workers=[self._worker_status(worker) for worker in registered],
             ),
         )
         session.registration_notified = True

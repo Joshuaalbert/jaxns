@@ -59,12 +59,21 @@ from jaxns.runtime.protocol import (
     NODE_HEARTBEAT,
     NODE_HEARTBEAT_ACK,
     NODE_RESTARTED,
+    NODE_STATUS,
     PROTOCOL_VERSION,
     SAMPLE,
+    STATUS,
     decode_header,
+    decode_status,
+    encode_header,
+    encode_status,
 )
 from jaxns.runtime.session import WorkerSession
-from jaxns.runtime.worker import _combine_likelihood_requests, _combine_requests, _fence_process
+from jaxns.runtime.worker import (
+    _combine_likelihood_requests,
+    _combine_requests,
+    _fence_process,
+)
 from jaxns.samples import SeedPoint
 from jaxns.sampling.protocol import (
     ConstrainedSampleRequest,
@@ -299,6 +308,23 @@ def test_config_expands_workers_and_fingerprints_resolved_behavior(tmp_path):
 
     with pytest.raises(ValueError, match="header exceeds"):
         decode_header(b" " * (MAX_HEADER_BYTES + 1))
+
+
+@pytest.mark.requirement("REQ-028", "REQ-032", "REQ-056")
+@pytest.mark.parametrize("command", [STATUS, NODE_STATUS])
+def test_large_worker_status_keeps_bounded_headers_and_round_trips(command):
+    workers = [{"name": f"cpu-{i}", "execution_s": 0.1, "ready": True} for i in range(2048)]
+    assert len(encode_header(command, workers=workers)) > MAX_HEADER_BYTES
+    for rows in (workers[:3], workers):
+        header, payload = encode_status(command, node_id="node", workers=rows)
+        assert len(header) <= MAX_HEADER_BYTES
+        assert bool(payload) == (len(rows) == len(workers))
+        snapshot = decode_status(decode_header(header), payload)
+        assert snapshot["workers"] == rows
+        assert snapshot["node_id"] == "node"
+        assert "worker_count" not in snapshot
+    with pytest.raises(ValueError, match="worker status"):
+        decode_status(decode_header(header), b"[]")
 
 
 @pytest.mark.requirement("REQ-025", "REQ-026", "REQ-031")
@@ -771,10 +797,10 @@ def test_scalar_worker_preserves_host_request_and_canonical_seed_ids():
     points = np.array([[0.2, 0.8]])
     request = LikelihoodRequest(points)
     assert _combine_likelihood_requests([request], LikelihoodRequest, jnp, jax) is request
-    common = dict(
-        keys=np.array([[1, 0]], np.uint32), seed_points=SeedPoint(points, np.zeros(1)),
-        valid=np.ones(1, bool), from_root=np.zeros(1, bool), log_L_constraints=-np.ones(1),
-    )
+    common = {
+        "keys": np.array([[1, 0]], np.uint32), "seed_points": SeedPoint(points, np.zeros(1)),
+        "valid": np.ones(1, bool), "from_root": np.zeros(1, bool), "log_L_constraints": -np.ones(1),
+    }
     with_id = ConstrainedSampleRequest(**common, seed_ids=np.array([9], dtype=np.int32))
     without_id = ConstrainedSampleRequest(**common)
 

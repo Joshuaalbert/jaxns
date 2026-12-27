@@ -34,6 +34,7 @@ from jaxns.runtime.protocol import (
     STATUS,
     TASK,
     decode_header,
+    decode_status,
     encode_header,
 )
 
@@ -419,6 +420,9 @@ class SupervisorClient:
                 raise RuntimeError(
                     f"Expected {command!r}, received {observed!r}."
                 )
+            if command == STATUS:
+                payload, = payloads
+                return decode_status(header, payload)
             return header
 
     def _receive_until(

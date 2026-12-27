@@ -239,9 +239,14 @@ For models with expensive branches in ``jax.lax.cond``, start with
 branch executes. Larger batches can make both branches run under ``vmap``.
 Workers keep each constrained chain and its retries on the same device.
 Only root likelihoods and whole constrained draws cross the network.
+The runner groups large submissions into messages of at most 1,024 roots
+or 512 constrained draws so routing headers stay small. These transport
+limits leave the number of roots and the worker batch size unchanged.
 
 Take two coordinator ``status`` snapshots around a warmed run on a dedicated
 pool. Subtract the counters from the same worker and lease generation.
+Use matching revisions of the client, coordinator and node processes. Large
+status responses carry the worker list in a separate JSON frame.
 
 * ``assignments`` counts completed worker batches. ``assignment_s`` measures
   dispatch through receipt on the coordinator's clock.

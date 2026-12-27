@@ -6,6 +6,11 @@ import json
 
 PROTOCOL_VERSION = 7
 MAX_HEADER_BYTES = 65_536
+# Each routing entry has a decimal task ID and two strings. A 64-bit ID,
+# operation and 64-character direction fingerprint fit in 100 bytes. Roots
+# use the much shorter "evaluate" tag in place of the fingerprint.
+SAMPLES_PER_MESSAGE = 512
+ROOTS_PER_MESSAGE = 1024
 ROLE = "role"
 PING = "ping"
 STATUS = "status"
@@ -64,3 +69,31 @@ def decode_header(value: bytes) -> dict[str, object]:
     if type(header.get("command")) is not str:
         raise ValueError("Runtime protocol command is missing.")
     return header
+
+
+def encode_status(command: str, *, workers: list[dict], **fields) -> tuple[bytes, bytes]:
+    """Keep the usual header for small pools and move large worker lists to JSON data."""
+    header = encode_header(command, workers=workers, **fields)
+    if len(header) <= MAX_HEADER_BYTES:
+        return header, b""
+    return (
+        encode_header(command, worker_count=len(workers), **fields),
+        json.dumps(workers, separators=(",", ":")).encode("utf-8"),
+    )
+
+
+def decode_status(header: dict[str, object], payload: bytes) -> dict[str, object]:
+    """Restore one status snapshot after the bounded routing header was checked."""
+    if "worker_count" not in header:
+        return header
+    count = header["worker_count"]
+    workers = json.loads(payload.decode("utf-8"))
+    if (
+        type(count) is not int or type(workers) is not list
+        or len(workers) != count or any(type(row) is not dict for row in workers)
+    ):
+        raise ValueError("Invalid worker status payload.")
+    snapshot = header.copy()
+    del snapshot["worker_count"]
+    snapshot["workers"] = workers
+    return snapshot

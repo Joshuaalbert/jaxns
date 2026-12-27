@@ -55,7 +55,7 @@ def costs(client: SupervisorClient, before: dict) -> dict:
     def delta(field):
         return [w[field] - rows[w["worker_id"]][field] for w in workers]
 
-    result = dict(worker_s=delta("elapsed_s"), compile_s=sum(delta("compile_s")))
+    result = {"worker_s": delta("elapsed_s"), "compile_s": sum(delta("compile_s"))}
     # Older baselines expose worker and compile durations only.
     if "coordination_s" in before:
         result.update(
@@ -140,7 +140,7 @@ def run(port: int, roots: int, samples: int, repeats: int) -> None:
             raise RuntimeError("Use a dedicated stack so counter deltas refer to this benchmark.")
         probes(client, model, sampler)
         workers = len(client.status()["workers"])
-        print(json.dumps(dict(workers=workers, roots=roots, samples=samples)), flush=True)
+        print(json.dumps({"workers": workers, "roots": roots, "samples": samples}), flush=True)
 
         def job(index: int):
             runner = DistributedNestedSampler(
@@ -155,11 +155,11 @@ def run(port: int, roots: int, samples: int, repeats: int) -> None:
             cpu = time.thread_time() - cpu
             elapsed = time.perf_counter() - start
             result = state.to_result()
-            return dict(
-                seconds=elapsed, client_thread_s=cpu, n=int(result.total_num_samples),
-                evaluations=int(result.total_num_likelihood_evaluations),
-                log_z=float(result.log_Z_mean),
-            )
+            return {
+                "seconds": elapsed, "client_thread_s": cpu, "n": int(result.total_num_samples),
+                "evaluations": int(result.total_num_likelihood_evaluations),
+                "log_z": float(result.log_Z_mean),
+            }
 
         for trial, jobs in enumerate([1] + [1, 2] * repeats):
             barrier = threading.Barrier(jobs)

@@ -35,9 +35,11 @@ from jaxns.distributed_core import (
     _change_reservations,
     _depth_status,
     _planning_state,
+    _submit_pending,
 )
 from jaxns.model import Model
 from jaxns.runtime.client import RuntimeUnavailableError
+from jaxns.runtime.protocol import EVALUATE, SAMPLE, TASK, decode_header, encode_header
 from jaxns.samples import PhantomSamples, SeedPoint
 from jaxns.sampling.batching import (
     evaluate_request,
@@ -46,6 +48,7 @@ from jaxns.sampling.batching import (
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
+    LikelihoodEvaluation,
     LikelihoodRequest,
 )
 
@@ -249,6 +252,71 @@ def test_distributed_initialisation_dispatches_every_likelihood(zero_log_likelih
             jax.tree.leaves(expected_u),
     ):
         np.testing.assert_array_equal(actual[:16], expected)
+
+
+@pytest.mark.requirement("REQ-032", "REQ-041", "REQ-048", "REQ-223")
+def test_many_roots_fit_routing_headers_and_reassemble_replayed_groups():
+    width = 3000
+    start = 2**40
+    points = np.arange(width) / width
+    groups = []
+    acknowledgements = []
+
+    class Client:
+        def evaluate_many(self, session_id, tasks):
+            ids = [task_id for task_id, _ in tasks]
+            tags = [EVALUATE] * len(ids)
+            decode_header(encode_header(
+                TASK, session_id=session_id, task_ids=ids, batch_groups=tags, operations=tags,
+            ))
+            groups.append([
+                (task_id, LikelihoodEvaluation(-request.U_samples))
+                for task_id, request in tasks
+            ])
+
+        def receive_group(self, session_id, timeout_s):
+            # The last group arrives first and its first result is replayed.
+            if not acknowledgements:
+                assert sum(map(len, groups)) == width
+                return [groups[-1][0]]
+            return groups.pop()
+
+        def acknowledge(self, session_id, task_id):
+            acknowledgements.append(task_id)
+
+    runner = DistributedNestedSampler(model=make_toy_model(), coordinator_port=5555)
+    values, next_id = runner._evaluate_likelihoods(Client(), "roots", points, start)
+    np.testing.assert_array_equal(values, -points)
+    assert next_id == start + width
+    assert len(acknowledgements) == width + 1
+    assert not groups
+
+
+@pytest.mark.requirement("REQ-032", "REQ-039", "REQ-048", "REQ-226")
+def test_wide_pending_replay_preserves_ids_and_fits_routing_headers():
+    submitted = []
+
+    class Client:
+        def submit_many(self, session_id, tasks):
+            ids = [task_id for task_id, _ in tasks]
+            decode_header(encode_header(
+                TASK, session_id=session_id, task_ids=ids, batch_groups=["a" * 64] * len(ids),
+                operations=[SAMPLE] * len(ids),
+            ))
+            submitted.extend(tasks)
+
+    work = jax.tree.map(lambda x: x[:1], _work())
+    request = ConstrainedSampleRequest(
+        keys=jax.random.split(jax.random.PRNGKey(2), 1),
+        valid=work.valid, from_root=jnp.zeros_like(work.valid),
+        log_L_constraints=work.log_L_constraint,
+        seed_points=SeedPoint(jnp.asarray([0.3]), jnp.asarray([1.0])),
+    )
+    task = PendingTask(0, jnp.asarray(0), jnp.asarray(2.0), work, request)
+    pending = tuple(dataclasses.replace(task, task_id=2**61 + i) for i in range(2049))
+    _submit_pending(Client(), "replay", pending)
+    assert [i for i, _ in submitted] == [task.task_id for task in pending]
+    assert all(value is request for _, value in submitted)
 
 
 @pytest.mark.requirement("REQ-041", "REQ-049", "REQ-059", "REQ-163")

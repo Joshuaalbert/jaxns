@@ -57,12 +57,12 @@ from jaxns.run_config import (
     resolve_run_config,
 )
 from jaxns.run_control import DeferredSIGINT
+from jaxns.runtime.protocol import ROOTS_PER_MESSAGE, SAMPLES_PER_MESSAGE
 from jaxns.runtime.session import WorkerSession
 from jaxns.samples import SeedPoint
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
-    LikelihoodEvaluation,
     LikelihoodRequest,
 )
 from jaxns.state import State
@@ -161,6 +161,19 @@ class PendingTask(PureDataclassPytree):
 
 
 PendingTask.register_pytree()
+
+
+def _submit_pending(
+        client: SupervisorClient,
+        session_id: str,
+        tasks: tuple[PendingTask, ...],
+) -> None:
+    """Send all reservations in order, including when replaying a checkpoint."""
+    # Keep each routing header bounded independently of pool width. A failed
+    # send is retryable because the checkpoint already owns all outstanding IDs.
+    for start in range(0, len(tasks), SAMPLES_PER_MESSAGE):
+        group = tasks[start:start + SAMPLES_PER_MESSAGE]
+        client.submit_many(session_id, tuple((task.task_id, task.request) for task in group))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -849,35 +862,41 @@ class DistributedNestedSampler:
         """Evaluate one finite prior batch entirely in worker processes."""
         host_samples = jax.device_get(U_samples)
         width = jax.tree.leaves(host_samples)[0].shape[0]
-        tasks = tuple(
-            (
-                next_task_id + row,
-                LikelihoodRequest(U_samples=jax.tree.map(
-                    lambda values, row=row: values[row:row + 1],
-                    host_samples,
-                )),
+        # Bound each header and queue every group before waiting for results.
+        for start in range(0, width, ROOTS_PER_MESSAGE):
+            tasks = tuple(
+                (
+                    next_task_id + row,
+                    LikelihoodRequest(U_samples=jax.tree.map(
+                        lambda values, row=row: values[row:row + 1],
+                        host_samples,
+                    )),
+                )
+                for row in range(start, min(width, start + ROOTS_PER_MESSAGE))
             )
-            for row in range(width)
-        )
-        client.evaluate_many(session_id, tasks)
-        task_ids = {task_id for task_id, _ in tasks}
-        evaluations: dict[int, LikelihoodEvaluation] = {}
-        while evaluations.keys() != task_ids:
+            client.evaluate_many(session_id, tasks)
+
+        # Results already reside on the host. Use one contiguous transfer
+        # instead of dispatching a device concatenation over thousands of leaves.
+        values = np.empty(width, dtype=mp_policy.measure_dtype)
+        received = np.zeros(width, dtype=bool)
+        remaining = width
+        while remaining:
             for task_id, result in self._receive_group_waiting_for_workers(
                     client,
                     session_id,
             ):
-                if task_id not in task_ids:
+                row = task_id - next_task_id
+                if not 0 <= row < width:
                     raise RuntimeError(
                         f"Received unexpected initialization task {task_id}."
                     )
-                evaluations[task_id] = result
+                if not received[row]:
+                    values[row] = result.log_likelihoods[0]
+                    received[row] = True
+                    remaining -= 1
                 client.acknowledge(session_id, task_id)
-        ordered = tuple(
-            evaluations[task_id].log_likelihoods
-            for task_id, _ in tasks
-        )
-        return jnp.concatenate(ordered), next_task_id + width
+        return jnp.asarray(values), next_task_id + width
 
     def _receive_group_waiting_for_workers(
             self,
@@ -1248,14 +1267,7 @@ class DistributedNestedSampler:
                     )
                 if not capacities:
                     raise RuntimeError("The supervisor has no ready workers.")
-                if distributed.pending:
-                    client.submit_many(
-                        distributed.session_id,
-                        tuple(
-                            (pending.task_id, pending.request)
-                            for pending in distributed.pending
-                        ),
-                    )
+                _submit_pending(client, distributed.session_id, distributed.pending)
                 completed = self._run_connected(
                     client,
                     distributed,
@@ -1785,13 +1797,7 @@ class DistributedNestedSampler:
                 next_task_id=distributed.next_task_id + num_tasks,
             )
             try:
-                client.submit_many(
-                    distributed.session_id,
-                    tuple(
-                        (task.task_id, task.request)
-                        for task in tasks
-                    ),
-                )
+                _submit_pending(client, distributed.session_id, tasks)
             except Exception as exc:
                 raise DistributedRunError(
                     "Submitting distributed tasks failed: "
