@@ -42,6 +42,20 @@ def test_ready_batches_scatter_to_logical_ids_and_skip_empty_work(size):
 
 
 @pytest.mark.requirement("REQ-033", "REQ-064", "REQ-106")
+@pytest.mark.parametrize("size", [1, 2, 3])
+def test_uncompiled_likelihood_request_accepts_host_buffers(size):
+    from cicd.tests.test_core import TwoDimensionalModel
+
+    # The coordinator serializes root points as host arrays. An eager client
+    # has no enclosing jit to convert these before the gather.
+    x = np.asarray([[0.1, 0.2], [0.3, 0.7], [0.9, 0.4]])
+    result = evaluate_request(
+        TwoDimensionalModel(), LikelihoodRequest(x), likelihood_batch_size=size,
+    )
+    np.testing.assert_allclose(result.log_likelihoods, -((x - [0.3, 0.7]) ** 2).sum(axis=1))
+
+
+@pytest.mark.requirement("REQ-033", "REQ-064", "REQ-106")
 def test_scalar_likelihood_keeps_conditional_branch_lazy():
     calls = []
 
