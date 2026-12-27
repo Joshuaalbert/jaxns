@@ -6,6 +6,7 @@ import dataclasses
 
 import jax
 from jax import numpy as jnp
+from jax import random
 
 from jaxns.mixed_precision import mp_policy
 from jaxns.pytree import PureDataclassPytree
@@ -198,3 +199,57 @@ def update_reflection_tuning(
         jump=tuning.jump + jnp.where(mask[:, :, None], stats.jump, 0.0).sum(axis=0),
     )
     return jax.lax.cond(tuning.num_chains >= WINDOW_CHAINS, _finish_window, lambda t: t, tuning)
+
+
+def reflection_schedule(self, key, dimension, num_cycles, settings):
+    # Keep velocity, coordinate order and adaptation on independent
+    # streams. Packing evaluations must never change a chain's keys.
+    levels = None
+    if settings is not None and self.adapt_step_size:
+        levels = random.randint(random.fold_in(key, 0x73746570), (num_cycles,), 0, 3)
+    axes = None
+    if self.coordinate_slices:
+        count = num_cycles * self.slices_per_cycle
+        sweeps = (count + dimension - 1) // dimension
+        order_keys = random.split(random.fold_in(key, 0x61786573), sweeps)
+        order = jax.vmap(lambda k: random.permutation(k, dimension))(order_keys)
+        axes = order.reshape(-1)[:count].reshape(num_cycles, self.slices_per_cycle)
+    return random.split(key, num_cycles), axes, levels
+
+
+def reflection_inputs(self, cycle_key, level, dimension, dtype, settings):
+    slice_key, velocity_key, time_key = random.split(cycle_key, 3)
+    velocity = random.normal(velocity_key, (dimension,), dtype=dtype)
+    step = self.step_size
+    if level is not None:
+        ratio = jnp.asarray(STEP_RATIO, dtype)
+        step = settings.step_size.astype(dtype) * ratio ** (level - 1)
+    step *= random.uniform(time_key, dtype=dtype, minval=0.8, maxval=1.2)
+    return random.split(slice_key, self.slices_per_cycle), velocity, step
+
+
+def reflection_direction(self, key, axis, dimension, dtype):
+    direction_key, proposal_key = random.split(key)
+    if self.coordinate_slices:
+        # A single stiff axis otherwise limits every dense chord.
+        v = jax.nn.one_hot(axis, dimension, dtype=dtype)
+    else:
+        v = random.normal(direction_key, (dimension,), dtype=dtype)
+        v = v / jnp.linalg.norm(v)
+    return proposal_key, v
+
+
+def finish_reflection(self, x, log_l, y, value, contour, level, cost, totals):
+    # The endpoint alone enters MH, even if a midpoint crossed the
+    # contour. A rejected trajectory contributes zero displacement.
+    accept = jnp.isfinite(value) & (value > contour)
+    retained = jnp.where(accept, y, x)
+    if level is not None:
+        tag = jax.nn.one_hot(level, 3, dtype=mp_policy.count_dtype)
+        counts, costs, jumps = totals
+        totals = (
+            counts + tag,
+            costs + tag * cost,
+            jumps + tag[:, None] * squared_jump(x, retained, self._periodic),
+        )
+    return retained, jnp.where(accept, value, log_l), totals

@@ -8,12 +8,14 @@ import numpy as np
 import pytest
 
 from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
+from jaxns.core import NestedSampler
 from jaxns.samples import SeedPoint
 from jaxns.sampling.batching import (
     evaluate_request,
     sample_complete_chains,
     sample_request,
 )
+from jaxns.sampling.continuation import run_chains
 from jaxns.sampling.covariance import DirectionContext
 from jaxns.sampling.evaluation import evaluate_ready
 from jaxns.sampling.protocol import ConstrainedSampleRequest, LikelihoodRequest
@@ -68,7 +70,7 @@ def test_scalar_likelihood_keeps_conditional_branch_lazy():
 def test_evaluation_batch_size_validation(size):
     for sampler in (UniDimSliceSampler(1), ReflectionSampler()):
         with pytest.raises(ValueError, match="likelihood_batch_size"):
-            dataclasses.replace(sampler, likelihood_batch_size=size)
+            NestedSampler(model=Ellipse(), sampler=sampler, likelihood_batch_size=size)
 
 
 class Ellipse:
@@ -93,7 +95,7 @@ class Ellipse:
                        _periodic=(False, True), coordinate_slices=False, adapt_step_size=False), None),
 ])
 def test_packed_chains_match_reference_with_interleaved_padding(sampler, context):
-    width = 7
+    width = 13
     model = Ellipse()
     seeds = {"x": jnp.full(width, 0.5), "y": jnp.full((width, 1), 0.45)}
     tuning = sampler.initialise_reflection(2)
@@ -101,7 +103,7 @@ def test_packed_chains_match_reference_with_interleaved_padding(sampler, context
         context = DirectionContext(reflection=dataclasses.replace(
             tuning.settings, velocity_scale=jnp.array([0.7, 1.3]),
         ))
-    valid = jnp.array([True, False, True, False, True, True, True])
+    valid = jnp.array([True, False, True, False, True, True, True] + [True] * 6)
     request = ConstrainedSampleRequest(
         keys=jax.random.split(jax.random.key(328), width),
         valid=valid,
@@ -111,12 +113,11 @@ def test_packed_chains_match_reference_with_interleaved_padding(sampler, context
         log_L_constraints=-jnp.geomspace(0.001, 0.25, width),
         directions=context,
     )
-    packed = dataclasses.replace(sampler, likelihood_batch_size=3)
 
     @jax.jit
     def compare(r, centre):
         expected = sample_complete_chains(sampler, r, model=model, args=(centre,))
-        actual = packed.get_samples(r, model=model, args=(centre,))
+        actual = run_chains(sampler, r, model=model, args=(centre,), likelihood_batch_size=3)
         return expected, actual
 
     expected, actual = compare(request, jnp.array(0.5))
@@ -129,8 +130,8 @@ def test_packed_chains_match_reference_with_interleaved_padding(sampler, context
 
 @pytest.mark.requirement("REQ-033", "REQ-065", "REQ-106", "REQ-108", "REQ-159", "REQ-165")
 @pytest.mark.parametrize("sampler", [
-    UniDimSliceSampler(4, likelihood_batch_size=1),
-    ReflectionSampler(3, num_bounces=2, likelihood_batch_size=1),
+    UniDimSliceSampler(4),
+    ReflectionSampler(3, num_bounces=2),
 ])
 def test_scalar_packing_executes_exact_logical_work_including_mixed_roots(sampler):
     calls = []
@@ -158,7 +159,7 @@ def test_scalar_packing_executes_exact_logical_work_including_mixed_roots(sample
         seed_points=SeedPoint(jnp.full((5, 2), 0.5), jnp.zeros(5)),
         log_L_constraints=jnp.array([-jnp.inf, 0.0, -0.005, -0.04, 0.0]),
     )
-    result = jax.jit(lambda r: sample_request(sampler, r, model=Observed()))(request)
+    result = jax.jit(lambda r: sample_request(sampler, r, model=Observed(), likelihood_batch_size=1))(request)
     jax.block_until_ready(result)
     jax.effects_barrier()
     counts = np.asarray(result.num_likelihood_evaluations)

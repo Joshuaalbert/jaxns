@@ -11,6 +11,7 @@ from jax import numpy as jnp
 from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
 from jaxns.samples import PhantomSamples, SeedPoint
+from jaxns.sampling.continuation import run_chains
 from jaxns.sampling.evaluation import evaluate_ready
 from jaxns.sampling.prior import sample_prior_batch
 from jaxns.sampling.protocol import (
@@ -23,22 +24,6 @@ from jaxns.sampling.reflection import ReflectionStats
 
 if TYPE_CHECKING:
     from jaxns.constrained_sampler import AbstractSampler
-
-
-def packed_results(sampled, valid: jax.Array) -> ConstrainedSampleBatch:
-    """Discard padded counts and feedback before returning to either runner."""
-    (points, values, calls, phantoms), stats = sampled
-
-    def mask(x):
-        return jnp.where(valid.reshape(valid.shape + (1,) * (x.ndim - 1)), x, 0)
-
-    return ConstrainedSampleBatch(
-        U_samples=points,
-        log_likelihoods=jnp.where(valid, values, -jnp.inf),
-        num_likelihood_evaluations=mask(calls),
-        phantom_samples=dataclasses.replace(phantoms, valid_mask=valid & phantoms.valid_mask),
-        reflection_stats=jax.tree.map(mask, stats),
-    )
 
 
 def evaluate_request(
@@ -129,6 +114,7 @@ def sample_request(
         model: Model,
         args=(),
         params=None,
+        likelihood_batch_size: int | None = None,
 ) -> ConstrainedSampleBatch:
     """Execute one local or worker-side constrained-sampling batch.
 
@@ -168,7 +154,7 @@ def sample_request(
     def draw_roots(unused):
         U, log_L, num_evals = sample_prior_batch(
             request.keys, model, args, params, valid=from_root,
-            likelihood_batch_size=sampler.likelihood_batch_size,
+            likelihood_batch_size=likelihood_batch_size or 32,
         )
         return dataclasses.replace(
             empty, U_samples=U, log_likelihoods=log_L,
@@ -193,9 +179,13 @@ def sample_request(
             seed_points=jax.tree.map(fill, request.seed_points),
             seed_ids=fill(request.seed_id_array()),
         )
-        sampled = sampler.get_samples(
-            chains, model=model, args=args, params=params,
-        )
+        if sampler._continuation() is not None and width > 1:
+            sampled = run_chains(
+                sampler, chains, model=model, args=args, params=params,
+                likelihood_batch_size=likelihood_batch_size, retain_coordinates=False,
+            )
+        else:
+            sampled = sampler.get_samples(chains, model=model, args=args, params=params)
         if sampled.phantom_samples.valid_mask.shape != (width,):
             raise ValueError("Phantom validity must be one scalar per chain.")
         return dataclasses.replace(

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from typing import TYPE_CHECKING, NamedTuple
 
 import jax
 from jax import numpy as jnp
@@ -47,8 +48,12 @@ SliceBatchState.register_pytree()
 def _initialise_slice_chains(
         sampler: UniDimSliceSampler,
         request: ConstrainedSampleRequest,
+        retain_coordinates: bool,
+        likelihood: Callable,
+        size: int,
 ) -> SliceBatchState:
     """Prepare one unevaluated proposal per logical slice chain."""
+    del likelihood, size
     num_slices = sampler.num_slices
     num_phantom = sampler.num_phantom()
 
@@ -115,7 +120,7 @@ def _initialise_slice_chains(
                 0,
                 mp_policy.count_dtype,
             ),
-            phantom_samples=phantom_samples,
+            phantom_samples=phantom_samples if retain_coordinates else None,
             phantom_log_likelihoods=jnp.full(
                 (num_phantom,),
                 -jnp.inf,
@@ -133,35 +138,10 @@ def _initialise_slice_chains(
     )
 
 
-def _continue_slice_chains(
-        sampler: UniDimSliceSampler,
-        request: ConstrainedSampleRequest,
-        *,
-        model: Model,
-        args=(),
-        params=None,
-) -> ConstrainedSampleBatch:
-    """Batch ready likelihoods while each logical chain advances freely.
-
-    Each active chain has exactly one proposal. Its next transition can
-    start while other chains are still shrinking their previous brackets.
-
-    As with the complete-chain reference, the enclosing local or worker
-    program owns JIT compilation so registered non-array session objects remain
-    captured Python closure values.
-    """
+def _advance_slices(sampler, request, state, likelihood, size):
+    """Consume one proposal and prepare the next chord or retry."""
     num_slices = sampler.num_slices
     num_phantom = sampler.num_phantom()
-    assert 0 <= num_phantom <= num_slices - 1, (
-        "num_phantom() should be in [0, num_slices - 1]"
-    )
-
-    def evaluate_one(u_sample):
-        return model.log_likelihood(
-            u_sample,
-            args=args,
-            params=params,
-        ).astype(request.log_L_constraints.dtype)
 
     def consume_one(chain, log_likelihood, active, constraint):
         def consume(active_chain):
@@ -182,37 +162,20 @@ def _continue_slice_chains(
                         accepted_chain.phantom_log_likelihoods
                     )
                 else:
-                    phantom_index = jnp.minimum(
-                        transition_index,
-                        num_phantom - 1,
-                    )
-                    retain = transition_index < num_phantom
-                    phantom_samples = jax.tree.map(
-                        lambda history, value: history.at[
-                            phantom_index
-                        ].set(
-                            jnp.where(
-                                retain,
-                                value,
-                                history[phantom_index],
-                            )
-                        ),
-                        accepted_chain.phantom_samples,
-                        accepted_chain.chord.point.tree,
-                    )
-                    phantom_log_likelihoods = (
-                        accepted_chain.phantom_log_likelihoods.at[
-                            phantom_index
-                        ].set(
-                            jnp.where(
-                                retain,
-                                log_likelihood,
-                                accepted_chain.phantom_log_likelihoods[
-                                    phantom_index
-                                ],
-                            )
+                    # Final classics and transitions after a bounded prefix
+                    # use an out-of-range index and are discarded.
+                    phantom_samples = None
+                    if accepted_chain.phantom_samples is not None:
+                        phantom_samples = jax.tree.map(
+                            lambda history, value: history.at[transition_index].set(
+                                value, mode="drop",
+                            ),
+                            accepted_chain.phantom_samples,
+                            accepted_chain.chord.point.tree,
                         )
-                    )
+                    phantom_log_likelihoods = accepted_chain.phantom_log_likelihoods.at[
+                        transition_index
+                    ].set(log_likelihood, mode="drop")
                 next_index = transition_index + jnp.asarray(
                     1,
                     mp_policy.index_dtype,
@@ -277,35 +240,110 @@ def _continue_slice_chains(
             chain,
         )
 
-    def continue_condition(state):
-        return jnp.any(jnp.bitwise_not(state.done))
-
-    def continue_body(state):
-        active = jnp.bitwise_not(state.done)
-        log_likelihoods = evaluate_ready(
-            evaluate_one, state.chord.point.tree, active, state.log_likelihood,
-            sampler.likelihood_batch_size,
-        )
-        return jax.vmap(consume_one)(
-            state,
-            log_likelihoods,
-            active,
-            request.log_L_constraints,
-        )
-
-    state = jax.lax.while_loop(
-        continue_condition,
-        continue_body,
-        _initialise_slice_chains(sampler, request),
+    active = ~state.done
+    values = evaluate_ready(
+        lambda u: likelihood(u).astype(request.log_L_constraints.dtype),
+        state.chord.point.tree, active, state.log_likelihood, size,
     )
-    phantom_samples = PhantomSamples(
-        U_samples=state.phantom_samples,
-        log_L=state.phantom_log_likelihoods,
-        valid_mask=request.valid & (num_phantom > 0),
-    )
+    return jax.vmap(consume_one)(state, values, active, request.log_L_constraints)
+
+
+def _slice_results(sampler, request, state):
     return ConstrainedSampleBatch(
         U_samples=state.anchor,
         log_likelihoods=state.log_likelihood,
         num_likelihood_evaluations=state.num_likelihood_evaluations,
-        phantom_samples=phantom_samples,
+        phantom_samples=PhantomSamples(
+            U_samples=state.phantom_samples,
+            log_L=state.phantom_log_likelihoods,
+            valid_mask=request.valid & (sampler.num_phantom() > 0),
+        ),
     )
+
+
+class Continuation(NamedTuple):
+    """All leaves of the resumable state have a leading chain axis."""
+
+    start: Callable
+    advance: Callable
+    results: Callable
+
+
+SLICES = Continuation(_initialise_slice_chains, _advance_slices, _slice_results)
+
+
+def select_lanes(mask, new, old):
+    """Select complete chain records. Histories and keys always follow their owner."""
+    def choose(x, y):
+        return jnp.where(mask.reshape((-1,) + (1,) * (x.ndim - 1)), x, y)
+
+    return jax.tree.map(choose, new, old)
+
+
+def run_chains(
+    sampler, request: ConstrainedSampleRequest, *, model: Model, args=(), params=None,
+    likelihood_batch_size: int | None = None, retain_coordinates: bool = True,
+) -> ConstrainedSampleBatch:
+    """Continuously refill the device from one immutable queue of logical tasks.
+
+    The window is in scientific order. Completion frees a physical slot immediately,
+    but each result goes back to its original index before the caller commits it.
+    """
+    kernel = sampler._continuation()
+    width = request.valid.shape[0]
+    size = min(width, likelihood_batch_size or 8)
+    # More residents than physical slots allow packing differentiated stages.
+    slots = min(width, max(8, 2 * size))
+
+    def likelihood(u):
+        return model.log_likelihood(u, args=args, params=params)
+
+    initial = kernel.start(sampler, request, retain_coordinates, likelihood, size)
+    if slots == width:
+        final = jax.lax.while_loop(
+            lambda s: jnp.any(~s.done),
+            lambda s: kernel.advance(sampler, request, s, likelihood, size),
+            initial,
+        )
+        return kernel.results(sampler, request, final)
+
+    def gather(tree, ids):
+        return jax.tree.map(lambda leaf: leaf[ids], tree)
+
+    def run(carry):
+        ids, next_id, state, output = carry
+        # Context is common to a plan. Only per-chain inputs follow the slots.
+        lanes = dataclasses.replace(
+            gather(dataclasses.replace(request, directions=None), ids),
+            directions=request.directions,
+        )
+        state = kernel.advance(sampler, lanes, state, likelihood, size)
+        done = state.done
+
+        # Most steps only shrink a bracket. Keep the large key and direction
+        # arrays untouched until at least one slot can actually be reused.
+        def refill_slots():
+            finished = kernel.results(sampler, lanes, state)
+            destination = jnp.where(done, ids, width)
+            results = jax.tree.map(
+                lambda x, y: x.at[destination].set(y, mode="drop"), output, finished,
+            )
+            # A sentinel lane is permanently inactive once the queue runs dry.
+            ranks = jnp.cumsum(done, dtype=jnp.int32)
+            offered = next_id + ranks - 1
+            refill = done & (offered < width)
+            next_ids = jnp.where(done, jnp.minimum(offered, width), ids)
+            updated = select_lanes(refill, gather(initial, offered), state)
+            return next_ids, jnp.minimum(next_id + ranks[-1], width), updated, results
+
+        return jax.lax.cond(
+            jnp.any(done & (ids < width)), refill_slots, lambda: (ids, next_id, state, output),
+        )
+
+    indices = jnp.arange(slots, dtype=jnp.int32)
+    first = (indices, jnp.int32(slots), gather(initial, indices),
+             kernel.results(sampler, request, initial))
+    _, _, _, result = jax.lax.while_loop(
+        lambda c: (c[1] < width) | jnp.any(~c[2].done), run, first,
+    )
+    return result

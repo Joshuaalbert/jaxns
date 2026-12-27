@@ -360,7 +360,6 @@ def main() -> None:
     model, truth = PAPER_CASES[args.case].build()
     dimension = int(model.U_ndims())
     root_degree = 30 * dimension
-    replacement_width = 10 * dimension
     num_slices = SLICE_TRANSITIONS_PER_DIMENSION * dimension
     retained_phantoms = num_slices - 1
     sampler = UniDimSliceSampler(
@@ -371,7 +370,6 @@ def main() -> None:
     nested_sampler = NestedSampler(
         model=model,
         root_allocation_degree=root_degree,
-        replacement_width=replacement_width,
         collect_phantom_samples=True,
         sampler=sampler,
         allocation_target="uniform",
@@ -636,7 +634,7 @@ def main() -> None:
             "truth_log_Z": float(truth),
             "dimension": dimension,
             "root_degree": root_degree,
-            "replacement_width": replacement_width,
+            "likelihood_batch_size": nested_sampler.likelihood_batch_size,
             "num_slices": num_slices,
             "maximum_retained_phantoms_per_chain": retained_phantoms,
             "phantom_multipliers": list(

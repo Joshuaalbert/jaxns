@@ -19,29 +19,27 @@ controls where the runner requests replacements.
 Choosing a likelihood batch size
 --------------------------------
 
-For expensive models, keep the population and replacement width fixed and
-try a smaller physical batch. For example, these settings let 32 chains
-share model calls of up to four points on one device.
+Choose the number of simultaneous model calls on the local runner.
 
 .. code-block:: python
 
-   kernel = ReflectionSampler(likelihood_batch_size=4)
-   # The same option works with ordinary and exact-Hessian slices.
-   # kernel = UniDimSliceSampler(num_slices=90, likelihood_batch_size=4)
-   runner = NestedSampler(model=model, replacement_width=32, sampler=kernel)
+   runner = NestedSampler(
+       model=model, sampler=ReflectionSampler(), likelihood_batch_size=4,
+   )
 
-The default ``None`` preserves full-width execution. A positive integer
-caps the number of proposals passed to each model evaluation, including
-roots, reflection gradients and exact Hessians. With a cap of one JAXNS
-calls the scalar model directly. This can help when a ``jax.lax.cond``
-would evaluate both branches under ``vmap``. With distributed execution
-the worker's ``batch_size`` also limits the available chains. Intermediate
-proposals stay on that worker.
+The same option works for ordinary slices and exact Hessians. With ``None``
+the local runner uses up to eight proposals per call and 32 for prior draws.
+A positive integer caps each group, including gradients and Hessians.
+Set it to one to call the model directly and keep ``jax.lax.cond`` branches
+lazy. Larger groups use ``vmap``. Distributed workers own their execution
+settings.
 
-Ordinary slices can move on to the next slice while other chains retry.
-Reflection and exact-Hessian chains pack the remaining retries within each
-chord, then start the next differentiated stage together. For example,
-with ten ready points and a cap of four the device evaluates three groups
+The planner reserves eligible seeds in a fixed order. Its internal window
+of up to ten times the dimension preserves the seed selection schedule.
+Independent chains progress through their own chords and differentiated
+stages. A finished slot takes the next queued chain and the runner restores
+the original order before committing results. With ten ready points and
+a cap of four the device evaluates three groups
 of four. The last two slots use the cube midpoint and their results are
 discarded. Reported counts include only the ten requested evaluations.
 Seeds, random streams, acceptance rules, phantom order and adaptation

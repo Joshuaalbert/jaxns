@@ -1,7 +1,6 @@
 """Time a fixed sampler request separately from a physical call census."""
 
 import argparse
-import dataclasses
 import json
 import statistics
 import time
@@ -13,6 +12,8 @@ import numpy as np
 from cicd.tests.stiff_ridge import DIMENSION, PEAK_LOG_L, ridge_log_likelihood
 from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
 from jaxns.samples import SeedPoint
+from jaxns.sampling.batching import sample_complete_chains
+from jaxns.sampling.continuation import run_chains
 from jaxns.sampling.protocol import ConstrainedSampleRequest
 
 
@@ -39,7 +40,7 @@ def request(width: int, channels: int) -> ConstrainedSampleRequest:
     )
 
 
-def measure(kernel, data, channels: int, repeats: int, census: bool) -> None:
+def measure(kernel, size, data, channels: int, repeats: int, census: bool) -> None:
     calls = []
 
     class Spectrum:
@@ -51,7 +52,13 @@ def measure(kernel, data, channels: int, repeats: int, census: bool) -> None:
 
     model = Spectrum()
     start = time.perf_counter()
-    program = jax.jit(lambda r: kernel.get_samples(r, model=model)).lower(data).compile()
+
+    def evaluate(r):
+        if not size:
+            return sample_complete_chains(kernel, r, model=model)
+        return run_chains(kernel, r, model=model, likelihood_batch_size=size)
+
+    program = jax.jit(evaluate).lower(data).compile()
     compile_s = time.perf_counter() - start
     memory = program.memory_analysis()
     result = jax.block_until_ready(program(data))
@@ -64,7 +71,7 @@ def measure(kernel, data, channels: int, repeats: int, census: bool) -> None:
             jax.block_until_ready(program(data))
             times.append(time.perf_counter() - start)
     print(json.dumps({
-        "sampler": repr(kernel), "channels": channels, "width": len(data.valid), "compile_s": compile_s,
+        "sampler": repr(kernel), "batch": size, "channels": channels, "width": len(data.valid), "compile_s": compile_s,
         "temp_bytes": None if memory is None else memory.temp_size_in_bytes,
         "logical": int(result.num_likelihood_evaluations.sum()),
         "physical": len(calls) if census else None,
@@ -84,5 +91,4 @@ if __name__ == "__main__":
     data = request(options.width, options.channels)
     for sampler in [UniDimSliceSampler(32), ReflectionSampler(num_cycles=8, num_bounces=5)]:
         for size in options.batch:
-            kernel = dataclasses.replace(sampler, likelihood_batch_size=size) if size else sampler
-            measure(kernel, data, options.channels, options.repeats, options.census)
+            measure(sampler, size, data, options.channels, options.repeats, options.census)

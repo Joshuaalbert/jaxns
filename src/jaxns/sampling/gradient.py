@@ -46,6 +46,28 @@ def log_direction_density(direction: jax.Array, geometry: DirectionGeometry) -> 
     return 0.5 * (jnp.sum(jnp.log(geometry.precision)) - direction.size * jnp.log(quadratic))
 
 
+def hessian_proposal(step_key, x, geometry):
+    direction_key, chord_key, accept_key = random.split(step_key, 3)
+    normal = random.normal(direction_key, x.shape, dtype=geometry.precision.dtype)
+    v = geometry.axes @ (normal / jnp.sqrt(geometry.precision))
+    v = (v / jnp.linalg.norm(v)).astype(x.dtype)
+    return v, chord_key, accept_key
+
+
+def correct_hessian(accept_key, v, x, log_l, geometry, y, proposed_log_l, proposed_geometry):
+    log_ratio = log_direction_density(v, proposed_geometry) - log_direction_density(v, geometry)
+    # For fixed v the chord kernel is reversible. Only the relative
+    # angular densities remain. Rejections are retained as self-transitions.
+    accept = jnp.log(random.uniform(accept_key, dtype=log_ratio.dtype)) < jnp.minimum(
+        0.0, log_ratio
+    )
+    return jax.tree.map(
+        lambda new, old: jnp.where(accept, new, old),
+        (y, proposed_log_l, proposed_geometry),
+        (x, log_l, geometry),
+    )
+
+
 def hessian_slice_chain(
     key: jax.Array,
     point: jax.Array,
@@ -74,27 +96,8 @@ def hessian_slice_chain(
         matrix = batch.evaluate(hessian, x, jnp.zeros((*x.shape, dimension), x.dtype))
         return batch.per_chain(hessian_geometry)(matrix, scale)
 
-    @batch.per_chain
-    def propose(step_key, x, geometry):
-        direction_key, chord_key, accept_key = random.split(step_key, 3)
-        normal = random.normal(direction_key, x.shape, dtype=geometry.precision.dtype)
-        v = geometry.axes @ (normal / jnp.sqrt(geometry.precision))
-        v = (v / jnp.linalg.norm(v)).astype(x.dtype)
-        return v, chord_key, accept_key
-
-    @batch.per_chain
-    def correct(accept_key, v, x, log_l, geometry, y, proposed_log_l, proposed_geometry):
-        log_ratio = log_direction_density(v, proposed_geometry) - log_direction_density(v, geometry)
-        # For fixed v the chord kernel is reversible. Only the relative
-        # angular densities remain. Rejections are retained as self-transitions.
-        accept = jnp.log(random.uniform(accept_key, dtype=log_ratio.dtype)) < jnp.minimum(
-            0.0, log_ratio
-        )
-        return jax.tree.map(
-            lambda new, old: jnp.where(accept, new, old),
-            (y, proposed_log_l, proposed_geometry),
-            (x, log_l, geometry),
-        )
+    propose = batch.per_chain(hessian_proposal)
+    correct = batch.per_chain(correct_hessian)
 
     def transition(carry, step_key):
         x, log_l, geometry, calls = carry

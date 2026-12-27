@@ -356,7 +356,6 @@ def _run_high_phantom_probe():
         collect_phantom_samples=True,
         root_allocation_degree=2,
         max_samples=3,
-        replacement_width=1,
         depth_condition=DepthCondition(),
     )
     return ns.run(jax.random.PRNGKey(11))
@@ -370,7 +369,6 @@ def _run_invalid_cluster_probe():
         collect_phantom_samples=True,
         root_allocation_degree=2,
         max_samples=3,
-        replacement_width=1,
         depth_condition=DepthCondition(),
     )
     return ns.run(jax.random.PRNGKey(23))

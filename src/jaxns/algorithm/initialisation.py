@@ -38,7 +38,7 @@ def _sample_init_state(
     U_samples, log_likelihoods, num_evals = sample_prior_batch(
         jax.random.split(key, root_degree), model, args, params,
         valid=jnp.ones(root_degree, dtype=bool),
-        likelihood_batch_size=likelihood_batch_size,
+        likelihood_batch_size=likelihood_batch_size or 32,
     )
     return _build_init_state(
         model,
