@@ -77,6 +77,15 @@ each chain and survives checkpoints. One-dimensional and periodic models use
 the isotropic direction law by default. Set ``whiten=False`` for an explicitly
 isotropic reference in any dimension.
 
+For isotropic directions, JAXNS transforms the cube's uniform draws to
+Gaussian coordinates and normalizes the vector in float64. It rounds the
+unit direction back to the cube dtype once. The model controls the
+precision of its prior transform and likelihood. Casting a finished
+likelihood to float64 cannot recover precision lost inside the model.
+For a tight contour, use explicit dtypes in the model and check the
+result across seeds. The same key can yield different trajectories after
+a change in JAX, device, or arithmetic precision.
+
 The group assignment and both factors stay fixed during a chain. Successive
 replacements can still share ancestry, so assess evidence coverage across
 independent runs. See the
