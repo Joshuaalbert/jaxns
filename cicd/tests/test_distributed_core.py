@@ -361,8 +361,7 @@ def test_distributed_completion_order_preserves_scientific_state():
                 self.results.clear()
                 self.completion_order.extend(task for task, _ in group)
                 return group
-            select = min
-            result_idx = select(
+            result_idx = min(
                 range(len(self.results)),
                 key=lambda idx: self.results[idx][0],
             )
@@ -903,7 +902,7 @@ def test_distributed_dispatch_queues_scalar_threads_without_shell_barrier():
 
 
 @pytest.mark.requirement("REQ-036", "REQ-037", "REQ-148")
-def test_distributed_planning_width_tracks_worker_capacity():
+def test_small_reservation_window_does_not_expand_to_allocation_gap():
     """A large compressed allocation gap must not manufacture seed lanes."""
     class Client:
         def submit_many(self, session_id, tasks):
@@ -1330,7 +1329,10 @@ def test_scalar_worker_selects_only_one_model_branch_per_evaluation():
             return jax.lax.cond(u < 0.5, left, right, u)
 
     model = BranchModel()
-    root = jax.jit(lambda u: evaluate_request(model, LikelihoodRequest(u)))(jnp.array([0.1]))
+    root = jax.jit(lambda u: evaluate_request(
+        model, LikelihoodRequest(u), valid=jnp.array([True, False, False]),
+        likelihood_batch_size=1,
+    ))(jnp.array([0.1, 0.75, 0.8]))
     jax.block_until_ready(root)
     jax.effects_barrier()
     assert observed == ["left"]

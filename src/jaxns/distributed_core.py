@@ -1581,19 +1581,19 @@ class DistributedNestedSampler:
         # Observe liveness only when the queue empties. Pool size and the
         # number of results in a packet must never select seeds or task keys.
         planning_width = config.planning_width if lane_capacity is None else lane_capacity
-        if lane_capacity is None and not distributed.pending:
+        status = self._status(distributed, config)
+        # A drained schedule can publish, stop or checkpoint without a
+        # worker, even if the last device disconnected after its reply.
+        if (lane_capacity is None and not distributed.pending
+                and (distributed.state.scheduler_data is None or bool(status.has_work))):
             try:
-                if not client.capacity(
-                    distributed.session_id, timeout_s=self.receive_timeout_s,
-                ):
-                    return distributed
+                self._wait_for_worker_capacity(client, distributed.session_id)
             except Exception as exc:
                 raise DistributedRunError(
                     f"Observing distributed capacity failed: {exc}",
                     distributed,
                 ) from exc
         capacity = planning_width
-        status = self._status(distributed, config)
         if bool(status.needs_thread_growth):
             distributed = self._grow_thread_storage(distributed)
             status = None

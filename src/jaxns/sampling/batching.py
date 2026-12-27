@@ -33,6 +33,7 @@ def evaluate_request(
         args=(),
         params=None,
         likelihood_batch_size: int | None = None,
+        valid: jax.Array | None = None,
 ) -> LikelihoodEvaluation:
     """Evaluate likelihoods without involving constrained-chain state."""
 
@@ -45,7 +46,7 @@ def evaluate_request(
 
     width = jax.tree.leaves(request.U_samples)[0].shape[0]
     return LikelihoodEvaluation(log_likelihoods=evaluate_ready(
-        evaluate_one, request.U_samples, jnp.ones(width, bool),
+        evaluate_one, request.U_samples, jnp.ones(width, bool) if valid is None else valid,
         jnp.zeros(width, mp_policy.measure_dtype), likelihood_batch_size,
     ))
 

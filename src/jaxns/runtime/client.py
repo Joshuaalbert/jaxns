@@ -265,6 +265,8 @@ class SupervisorClient:
                     "Distributed tasks are scalar logical threads; worker-local "
                     "batch_size controls vmap grouping."
                 )
+            if not request.valid[0]:
+                raise ValueError("An inactive lane cannot be submitted as a worker task.")
             task_ids.append(task_id)
             # A worker shares frozen factors or a peak across the batch.
             # Each lane keeps its own seed and selects its factor by seed ID.

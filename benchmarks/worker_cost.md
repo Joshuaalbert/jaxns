@@ -34,7 +34,91 @@ per draw varies with contour and branch. `client_thread_s` is the CPU time
 of the calling thread, excluding native threads. Result conversion and
 status queries run outside the timer.
 
-## Measurements for issue #329
+## Continuous refill and scaling for issue #329
+
+On Dorrie (Neoverse V2, Python 3.12, JAX 0.10.0), the clients and workers
+shared a host using local IPC. The CPU affinity mask covered four cores for
+a single worker and eight for larger pools. Each worker had one logical CPU
+device. JAX x64 was enabled with the default float32 cube coordinates.
+There was other CPU activity on the machine. No GPU or inter-node link
+was involved.
+
+For each pool, run these commands with the same environment as the workers.
+
+```bash
+export JAX_ENABLE_X64=1 JAX_PLATFORMS=cpu OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+for sampler in "" "--reflection"; do
+    for cost in "--cheap" ""; do
+        python -m benchmarks.worker_cost --port 5555 --samples 192 --repeats 3 \
+            --skip-probes $sampler $cost
+    done
+done
+```
+
+The cheap case uses the stiff ridge alone. The expensive case adds the
+conditional spectrum described above. The reflection case uses four cycles
+with five midpoint steps per cycle and step size adaptation disabled.
+The short cap of 192 samples with 48 roots measures scheduling performance.
+It cannot establish evidence accuracy. Each row uses a warm-up followed
+by three repetitions of one job (seed 41) and two concurrent jobs (41 and
+42). Times are median seconds, using the slower client for two jobs.
+All timed runs recorded zero worker compilation time.
+
+### Scalar workers
+
+| Sampler and cost | One worker | Four workers | Speedup | Two jobs, one worker | Two jobs, four workers |
+|---|---:|---:|---:|---:|---:|
+| UniDim, cheap | 0.177 | 0.130 | 1.36× | 0.350 | 0.246 |
+| UniDim, spectrum | 0.982 | 0.278 | 3.53× | 2.091 | 0.565 |
+| Reflection, cheap | 0.148 | 0.122 | 1.21× | 0.299 | 0.244 |
+| Reflection, spectrum | 2.136 | 0.560 | 3.81× | 4.925 | 1.274 |
+
+For context, the same benchmark script on the previous PR revision
+`885f264` gave one-job times of 0.415, 1.215, 0.389 and 2.647 seconds
+with one worker, and 0.262, 0.412, 0.254 and 0.829 seconds with four.
+The earlier scheduler selected seeds according to available capacity,
+so its work differed. Seed 41 used 2,541 versus 2,595 UniDim evaluations
+and 4,181 versus 4,132 reflection evaluations on one versus four workers.
+The revised scheduler used 2,601 and 4,200 respectively on every pool.
+Compare the columns of the table for equal-work scaling.
+
+The following costs are medians for one job on four scalar workers.
+Worker columns sum seconds across workers. Transport and wait is the
+elapsed assignment time less worker service time. It includes queuing
+and scheduling delays. Coordinator time measures active processing and
+excludes the scientific client. The intervals overlap, so adding the
+columns would overestimate wall time.
+
+| Sampler and cost | Worker execution (s) | Transport and wait (s) | Coordinator (s) |
+|---|---:|---:|---:|
+| UniDim, cheap | 0.080 | 0.056 | 0.022 |
+| UniDim, spectrum | 0.886 | 0.050 | 0.029 |
+| Reflection, cheap | 0.043 | 0.052 | 0.021 |
+| Reflection, spectrum | 2.033 | 0.050 | 0.030 |
+
+### Keeping several chains on a worker
+
+Each entry below is one job in seconds. The first two columns keep
+eight chains resident on one worker and vary `likelihood_batch_size`.
+The last column combines a scalar worker with a worker configured for
+eight chains and four simultaneous model inputs.
+
+| Sampler and cost | Eight chains, scalar | Eight chains, four inputs | Mixed pool |
+|---|---:|---:|---:|
+| UniDim, cheap | 0.161 | 0.157 | 0.126 |
+| UniDim, spectrum | 0.970 | 0.788 | 0.457 |
+| Reflection, cheap | 0.135 | 0.134 | 0.122 |
+| Reflection, spectrum | 2.097 | 3.137 | 1.362 |
+
+With four inputs, the worker refilled a median of 136 slots for UniDim
+and 128 for reflection on the spectrum. Vectorization helped UniDim but
+slowed reflection here. A batched `lax.cond` can execute both branches.
+Start with a single input for branch-heavy likelihoods and measure on the
+target device. Across all five layouts, the 40 jobs per layout including
+warm-ups matched the scalar baseline in logical evaluation count. The
+largest absolute difference in log evidence was 1.82 × 10⁻¹².
+
+## Earlier transport measurements before continuous refill
 
 Dorrie, Neoverse V2, Python 3.12, JAX 0.10.0, x64. Each scalar CPU
 worker used one logical JAX device. The scientific clients used IPC and

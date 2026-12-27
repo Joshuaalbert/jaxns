@@ -84,10 +84,11 @@ def _run(
         return sample_program
 
     def make_likelihood_program(registered):
-        def likelihood_program(request):
+        def likelihood_program(request, valid):
             return evaluate_request(
                 registered.model,
                 request,
+                valid=valid,
                 args=registered.args,
                 params=registered.params,
                 likelihood_batch_size=size,
@@ -278,7 +279,7 @@ def _run(
                 with jax.default_device(device):
                     if retained or (
                         operation == SAMPLE and record.stream is not None
-                        and width > 1 and not requests[0].from_root[0]
+                        and not requests[0].from_root[0]
                     ):
                         if not retained:
                             residents = Residents(session_id, batch_size)
@@ -296,22 +297,35 @@ def _run(
                         if len(result_ids) == width:
                             residents = None
                     else:
+                        # Mixed pools often give a wide worker a short root
+                        # group. Keep one executable for every tail length.
+                        # Only model inputs are padded, never task IDs.
+                        if operation == EVALUATE or requests[0].from_root[0]:
+                            requests.extend([requests[0]] * (batch_size - width))
                         if operation == SAMPLE:
                             request = _combine_requests(
                                 requests, ConstrainedSampleRequest, SeedPoint, np, jax,
                             )
+                            if width < len(requests):
+                                request = dataclasses.replace(
+                                    request, valid=np.arange(batch_size) < width,
+                                )
+                            inputs = (request,)
                         elif operation == EVALUATE:
-                            request = _combine_likelihood_requests(requests, LikelihoodRequest, np, jax)
+                            inputs = (
+                                _combine_likelihood_requests(requests, LikelihoodRequest, np, jax),
+                                np.arange(batch_size) < width,
+                            )
                         else:
                             raise ValueError(f"Worker received unsupported operation {operation!r}.")
-                        compiled = record.compiled[operation].get(width)
+                        compiled = record.compiled[operation].get(len(requests))
                         if compiled is None:
                             compile_started = time.perf_counter()
-                            compiled = record.programs[operation].lower(request).compile()
+                            compiled = record.programs[operation].lower(*inputs).compile()
                             compile_s = time.perf_counter() - compile_started
-                            record.compiled[operation][width] = compiled
+                            record.compiled[operation][len(requests)] = compiled
                         execution_start = time.perf_counter()
-                        batch = jax.device_get(compiled(request))
+                        batch = jax.device_get(compiled(*inputs))
                         execution_s = time.perf_counter() - execution_start
                 if not alive.is_set():
                     return

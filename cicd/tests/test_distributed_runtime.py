@@ -1789,6 +1789,24 @@ def test_streamed_chains(tmp_path):
                 client.register(sid, WorkerSession(model, sampler, (), None))
                 before = client.status()["workers"][0]
                 assert before["likelihood_batch_size"] == 1
+                # Vary tail lengths on the same device. A one-task tail
+                # must not trigger a separate device program.
+                if number == 0:
+                    points = jnp.asarray([[0.5, 0.5]])
+                    for ids in ((101, 102), (103,)):
+                        client.evaluate_many(sid, tuple(
+                            (i, LikelihoodRequest(points)) for i in ids
+                        ))
+                        group = client.receive_group(sid, timeout_s=30)
+                        assert tuple(i for i, _ in group) == ids
+                        for i, result in group:
+                            np.testing.assert_allclose(result.log_likelihoods, [-0.08])
+                            client.acknowledge(sid, i)
+                        compile_s = client.status()["workers"][0]["compile_s"]
+                        if len(ids) == 2:
+                            full_compile_s = compile_s
+                        else:
+                            assert compile_s == full_compile_s
                 client.submit_many(sid, tasks)
                 received = {}
                 first = client.receive_group(sid, timeout_s=40)
