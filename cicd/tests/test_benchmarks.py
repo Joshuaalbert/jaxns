@@ -17,7 +17,14 @@ from benchmarks.problems import (
     problem,
 )
 from benchmarks.report import evidence_stats, read_runs, summarise
-from benchmarks.run import ALLOCATIONS, SAMPLERS, budgets, main, make_runner
+from benchmarks.run import (
+    ALLOCATIONS,
+    SAMPLERS,
+    budgets,
+    execution_metadata,
+    main,
+    make_runner,
+)
 from jaxns.constrained_sampler import ReflectionSampler
 from jaxns.runtime.config import load_runtime_config
 
@@ -99,7 +106,7 @@ def test_benchmark_matrix_uses_runner_defaults_and_real_worker_configs():
 def test_known_evidence_factors_and_mode_weights():
     # The priors are uniform. Each product and mixture preserves the unit integral.
     for mean, sigma in ((0.3, .065), (.7, .055), (.25, .045), (.75, .045), (.5, .07)):
-        mass, _ = quad(lambda x: np.exp(_normal(x, mean, sigma)), 0, 1)
+        mass, _ = quad(lambda x, mu, s: np.exp(_normal(x, mu, s)), 0, 1, args=(mean, sigma))
         assert mass == pytest.approx(1.0, abs=1e-10)
     x = np.array([[0.3] * 18, [0.7] * 18])
     assert posterior_error("weak", x, np.log([.95, .05])) == pytest.approx(0., abs=1e-12)
@@ -118,10 +125,10 @@ def test_benchmark_costs_include_default_work_and_flag_missed_precision():
     with pytest.raises(ValueError, match="uncertainties"):
         evidence_stats(np.array([1.]), np.array([0.]))
 
-    header = dict(suite="accuracy", problem="ridge", mode="local",
-                  sampler="slice", allocation="uniform", reference=0., target=.2)
-    row = dict(seed=1, log_z=.1, sigma=.3, evals=40, stop=0, posterior_error=.2, peak_rss_kib=10,
-               reached=True, goal_evals=80, goal_stop=0, goal_log_z=-.2, goal_sigma=.17)
+    header = {"suite": "accuracy", "problem": "ridge", "mode": "local",
+                  "sampler": "slice", "allocation": "uniform", "reference": 0., "target": .2}
+    row = {"seed": 1, "log_z": .1, "sigma": .3, "evals": 40, "stop": 0, "posterior_error": .2, "peak_rss_kib": 10,
+               "reached": True, "goal_evals": 80, "goal_stop": 0, "goal_log_z": -.2, "goal_sigma": .17}
     complete = summarise(header, [row], [])
     assert complete["evals_to_target"] == 80
     assert complete["goal_rmse"] == pytest.approx(.2)
@@ -135,10 +142,10 @@ def test_benchmark_costs_include_default_work_and_flag_missed_precision():
 
 @pytest.mark.requirement("REQ-124", "REQ-145", "REQ-146", "REQ-263")
 def test_timing_requires_paired_seeds_and_excludes_compilation(tmp_path):
-    header = dict(suite="timing", problem="ridge", mode="local", reference=0.,
-                  start=0, seeds=1, cpu_affinity=[3])
-    row = dict(seed=0, log_z=.1, sigma=.3, evals=40, stop=0, peak_rss_kib=10, seconds=2.,
-               compile_s=0., worker_compile_s=0., posterior_error=.7)
+    header = {"suite": "timing", "problem": "ridge", "mode": "local", "reference": 0.,
+                  "start": 0, "seeds": 1, "cpu_affinity": [3]}
+    row = {"seed": 0, "log_z": .1, "sigma": .3, "evals": 40, "stop": 0, "peak_rss_kib": 10, "seconds": 2.,
+               "compile_s": 0., "worker_compile_s": 0., "posterior_error": .7}
     warm = {"warmup": dict(row, seconds=10., compile_s=4.)}
     paths = []
     for allocation, sampler in itertools.product(ALLOCATIONS, SAMPLERS):
@@ -165,14 +172,14 @@ def test_timing_requires_paired_seeds_and_excludes_compilation(tmp_path):
 
 @pytest.mark.requirement("REQ-145", "REQ-263")
 def test_report_keeps_accuracy_separate_and_pairs_runners(tmp_path):
-    row = dict(seed=100, log_z=.1, sigma=.2, evals=40, stop=0, peak_rss_kib=10,
-               posterior_error=.4)
+    row = {"seed": 100, "log_z": .1, "sigma": .2, "evals": 40, "stop": 0, "peak_rss_kib": 10,
+               "posterior_error": .4}
     timed = dict(row, seconds=2., compile_s=0., worker_compile_s=0.)
     goal = dict(row, reached=True, goal_evals=40, goal_stop=0, goal_log_z=.1, goal_sigma=.2)
     paths = []
     for allocation, sampler in itertools.product(ALLOCATIONS, SAMPLERS):
-        header = dict(problem="ridge", reference=0., start=100, cpu_affinity=[3],
-                      allocation=allocation, sampler=sampler)
+        header = {"problem": "ridge", "reference": 0., "start": 100, "cpu_affinity": [3],
+                      "allocation": allocation, "sampler": sampler}
         accuracy = dict(header, suite="accuracy", mode="local", seeds=2, target=.2)
         path = tmp_path / f"accuracy-{allocation}-{sampler}.jsonl"
         path.write_text("\n".join(map(json.dumps, (accuracy, goal, dict(goal, seed=101)))))
@@ -192,3 +199,15 @@ def test_report_keeps_accuracy_separate_and_pairs_runners(tmp_path):
         path.write_text("\n".join(map(json.dumps, (header, warm, timed))))
     with pytest.raises(ValueError, match="Unmatched seeds"):
         read_runs(paths)
+
+
+@pytest.mark.requirement("REQ-145")
+def test_measurement_metadata_omits_machine_identifiers(monkeypatch):
+    monkeypatch.setenv("XLA_FLAGS", "--xla_dump_to=/private/output --xla_cpu_enable_fast_math=false")
+    worker = {"worker_id": "private-node", "device": "GPU-private-uuid",
+              "platform": "gpu", "batch_size": 16}
+    header = execution_metadata([worker])
+    assert "private" not in json.dumps(header)
+    assert "host" not in header
+    assert header["workers"] == [{"platform": "gpu", "batch_size": 16}]
+    assert header["xla_flags"] == ["--xla_cpu_enable_fast_math=false"]
