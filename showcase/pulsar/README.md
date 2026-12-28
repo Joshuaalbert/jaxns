@@ -186,17 +186,16 @@ We check it on independent orbits before fitting and on posterior draws
 afterwards. Its accuracy depends on the narrow discovery priors. A blind
 search over different orbits or more pulse counts would need fresh validation.
 
-## 1. Prepare the same environment on each host
+## 1. Set the run environment on each host
 
 Run the commands from the **repository root** on Linux. Use the same checkout,
 Python, JAX, jaxlib and numerical dependencies on each host. The example uses
 the worker configuration in [#331](https://github.com/Joshuaalbert/jaxns/pull/331)
 and the model precision option in [#333](https://github.com/Joshuaalbert/jaxns/pull/333).
-The measured runs used Python 3.12 and JAX 0.10.0. Install the matching accelerator
-backend on GPU hosts. Run this setup in every shell before starting any worker.
+The measured runs used Python 3.12 and JAX 0.10.0. Set the following variables
+in each shell before starting a worker or running the science code.
 
 ```bash
-python -m pip install -e '.[distributed]'
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export JAX_ENABLE_X64=1
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
