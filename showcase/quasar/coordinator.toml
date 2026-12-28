@@ -1,0 +1,24 @@
+[runtime]
+stack_id = "quasar"
+node_id = "coordinator"
+log_dir = "raw/logs"
+runtime_dir = "raw/run"
+task_timeout_s = 900
+startup_timeout_s = 150
+heartbeat_interval_s = 2
+missed_heartbeats = 8
+
+[network]
+port = 5556
+
+[[workers]]
+platform = "gpu"
+device = 0
+batch_size = 8
+likelihood_batch_size = 4
+
+[[workers]]
+platform = "cpu"
+device = 0
+batch_size = 1
+likelihood_batch_size = 1

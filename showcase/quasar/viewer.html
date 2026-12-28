@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One quasar, two arrivals · JAXNS</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#f5f3eb;color:#153241;font:16px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main {max-width:1080px;margin:auto;padding:clamp(12px,3vw,34px)}
+header,.row,nav,label {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row {justify-content:space-between}
+h1,h2,p {margin:0}
+h1 {font:clamp(32px,5vw,52px)/1.2 Georgia,serif;letter-spacing:-.035em}
+h2 {font-size:19px;letter-spacing:-.02em}
+header span {font:bold 12px monospace;letter-spacing:.1em;color:#07635e}
+p {max-width:82ch;margin:10px 0;color:#405963}
+section {margin-top:20px;background:#fffefa;border:1px solid #dedfd7;border-radius:16px;padding:clamp(14px,2.4vw,26px)}
+button,select {background:#f1f4ee;color:inherit;border:1px solid #ccd4cd;border-radius:7px;padding:7px 11px;cursor:pointer;font:inherit}
+button:hover,select:hover {background:#e4ebe2}
+button:focus-visible,input:focus-visible,select:focus-visible {outline:3px solid #ce602d}
+output {font-size:1.6em;color:#b0441e;font-weight:600}
+input {accent-color:#136e6d}
+input[type=range] {width:100%;margin:12px 0 18px;cursor:pointer}
+canvas {display:block;width:100%;height:268px}
+#posterior {height:222px}
+.a {color:#006965}
+.b {color:#b0441e}
+.small,nav,label,select {font-size:14px}
+.stats {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:14px;border-top:1px solid #dedfd7;padding-top:12px}
+.stats b {display:block;font-size:19px}
+@media(max-width:550px) {canvas {height:218px}.stats {font-size:13px}.stats b {font-size:16px}nav {gap:6px}button {padding:7px}}
+</style>
+<main>
+<header><h1>One quasar, two arrivals</h1><span>JAXNS / SIMULATED PHOTOMETRY</span></header>
+<p>Light from a distant quasar reaches us along two paths. Move image B earlier
+until the same brightening appears at the same time in both images.</p>
+<section>
+  <div class="row">
+    <h2>Align the light curves</h2>
+    <select id="season" aria-label="Observing season">
+      <option value="0">Season 1</option><option value="1">Season 2</option>
+      <option value="2">Season 3</option><option value="3">All three seasons</option>
+    </select>
+  </div>
+  <p class="small"><b class="a">● Image A</b> &nbsp; <b class="b">◆ Image B</b>
+  &nbsp; Relative magnitudes, brighter at the top. Bars show one measurement standard deviation.</p>
+  <canvas id="light" role="img" aria-label="Brightness of both images against aligned time in days"></canvas>
+  <div class="row">
+    <label for="lag"><b>Delay of B after A</b> <output id="delay" for="lag"></output></label>
+    <label><input type="checkbox" id="remove" checked>Subtract the fitted trend from B</label>
+  </div>
+  <input id="lag" type="range" min="-60" max="60" step="0.01" value="0">
+  <nav><button id="reset">Zero delay</button><button id="truth">Injection</button>
+    <button id="fit">JAXNS mean</button><button id="ref">Filter mean</button></nav>
+</section>
+<section>
+  <div class="row"><h2>Which delays fit all three seasons?</h2>
+    <span class="small"><b class="a">▥ JAXNS samples</b> &nbsp; <b>━ Independent filter</b></span>
+  </div>
+  <p class="small">Posterior density per day. Select a delay on this plot to examine the alignment above.</p>
+  <canvas id="posterior" role="img" aria-label="Weighted JAXNS and integrated filter delay distributions"></canvas>
+  <div id="notice" role="status" class="small"></div>
+  <div class="stats">
+    <div>Injected delay<b id="injected"></b></div>
+    <div>JAXNS mean<b id="sampled"></b></div>
+    <div>Filter mean<b id="checked"></b></div>
+    <div>JAXNS minus filter<b id="difference"></b></div>
+  </div>
+</section>
+<p class="small">The visual correction uses the posterior mean trend at each original observing
+time. The fit integrates over uncertain trends and the unobserved source brightness. Moving the
+slider changes the display only.</p>
+</main>
+<script>
+"use strict";
+const obs = __CURVES__;
+const el = id => document.getElementById(id);
+const teal = "#006965", orange = "#b0441e", ink = "#153241";
+const slider = el("lag"), n = obs.time.length;
+slider.min = -obs.limit;
+slider.max = obs.limit;
+for (const [id, value] of [["sampled", obs.mean], ["checked", obs.reference], ["injected", obs.truth]]) {
+  el(id).textContent = value.toFixed(4) + " d";
+}
+el("difference").textContent = ((obs.mean - obs.reference) * 1440).toFixed(1) + " min";
+
+function axes(id, left, right, bottom, top, xlabel) {
+  const canvas = el(id), w = canvas.clientWidth, h = canvas.clientHeight;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = w * ratio;
+  canvas.height = h * ratio;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  const x = v => 48 + (v-left) * (w-72) / (right-left);
+  const y = v => h-45 - (v-bottom) * (h-60) / (top-bottom);
+  ctx.font = "12px system-ui";
+  ctx.textAlign = "right";
+  for (let i = 0; i <= 4; i++) {
+    const v = bottom + (top-bottom) * i / 4;
+    ctx.fillStyle = "#dde5df";
+    ctx.fillRect(x(left), y(v), w-72, 1);
+    ctx.fillStyle = "#526976";
+    ctx.fillText(v.toFixed(2), 41, y(v)+4);
+  }
+  ctx.textAlign = "center";
+  const ticks = w < 500 ? 3 : 6;
+  for (let i = 0; i <= ticks; i++) {
+    const v = left + (right-left) * i / ticks;
+    ctx.fillText(v.toFixed(right-left < 8 ? 2 : 1), x(v), h-25);
+  }
+  ctx.fillText(xlabel, (w+25)/2, h-6);
+  return {ctx, x, y};
+}
+
+function draw() {
+  const lag = Number(slider.value), season = Number(el("season").value);
+  el("delay").textContent = lag.toFixed(2) + " d";
+  const t0 = season === 3 ? 0 : season * 365;
+  const t1 = season === 3 ? 925 : t0 + 195;
+  const points = [];
+  for (let i = 0; i < n; i++) {
+    if (obs.time[i] < t0 || obs.time[i] > t1) continue;
+    const correction = el("remove").checked ? obs.offset[i] : 0;
+    points.push([obs.time[i], obs.a[i], obs.noise[i], false]);
+    points.push([obs.time[i]-lag, obs.b[i]-correction, obs.noise[n+i], true]);
+  }
+  const dim = Math.max(...points.map(p => p[1]+p[2])) + 0.035;
+  const bright = Math.min(...points.map(p => p[1]-p[2])) - 0.035;
+  const {ctx, x, y} = axes("light", t0-obs.limit, t1+obs.limit, dim, bright, "Aligned time (days)");
+  for (const [day, mag, sd, b] of points) {
+    ctx.fillStyle = b ? orange : teal;
+    ctx.globalAlpha = 0.4;
+    ctx.fillRect(x(day)-0.65, y(mag-sd), 1.3, y(mag+sd)-y(mag-sd));
+    ctx.globalAlpha = 0.86;
+    ctx.save();
+    ctx.translate(x(day), y(mag));
+    if (b) {
+      ctx.rotate(Math.PI/4);
+      ctx.fillRect(-2.5,-2.5,5,5);
+    } else {
+      ctx.beginPath();
+      ctx.arc(0,0,3,0,2*Math.PI);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  plotDensity(lag);
+}
+
+const low = obs.edges[0], high = obs.edges.at(-1);
+function plotDensity(lag) {
+  const max = Math.max(...obs.hist, ...obs.curve.map(p => p[1])) * 1.1;
+  const {ctx, x, y} = axes("posterior", low, high, 0, max, "Delay (days)");
+  ctx.fillStyle = "#82c6bc";
+  obs.hist.forEach((v,i) => ctx.fillRect(x(obs.edges[i]), y(v),
+      x(obs.edges[i+1])-x(obs.edges[i])-0.6, y(0)-y(v)));
+  ctx.beginPath();
+  obs.curve.forEach(([d, p]) => ctx.lineTo(x(d), y(p)));
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const off = lag < low || lag > high;
+  if (!off) {
+    ctx.fillStyle = orange;
+    ctx.fillRect(x(lag)-1, y(max), 2, y(0)-y(max));
+  }
+  el("notice").textContent = off ? "The current delay is outside this close-up." :
+    "Orange marker at " + lag.toFixed(2) + " days.";
+}
+
+function selectDelay(d) {
+  slider.value = d;
+  draw();
+}
+el("posterior").style.cursor = "crosshair";
+el("posterior").onclick = e => {
+  const fraction = (e.offsetX-48) / (el("posterior").clientWidth-72);
+  if (fraction >= 0 && fraction <= 1) selectDelay(low + fraction * (high-low));
+};
+el("reset").onclick = () => selectDelay(0);
+el("fit").onclick = () => selectDelay(obs.mean);
+el("truth").onclick = () => selectDelay(obs.truth);
+el("ref").onclick = () => selectDelay(obs.reference);
+slider.oninput = draw;
+el("season").onchange = draw;
+el("remove").onchange = draw;
+window.addEventListener("resize", draw);
+draw();
+</script>
+</html>

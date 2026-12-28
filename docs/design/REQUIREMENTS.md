@@ -406,6 +406,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   commits.
 - **REQ-146** Benchmark programs are not ordinary unit tests and do not make a pull request fail
   solely because shared-runner wall time fluctuates.
+- **REQ-266** The lensed-quasar showcase fits one shared source with a delayed second
+  image and a brightness trend. Check its normalized likelihood and an independent
+  trend-marginalized delay calculation, preserve posterior weights in the offline
+  viewer and use reproducible fixed requests for the separate throughput benchmark.
 - **REQ-263** The performance suite crosses uniform and evidence-improving allocation with
   default slice and reflection sampling. Report separate bias and RMSE on high-dimensional
   curved, weak-mode and many-mode targets, total evaluations to an explicit uncertainty goal,
