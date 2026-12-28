@@ -80,8 +80,7 @@ Here $\tau$ is the pulsar clock and $U_{\rm NS}$ is the potential from its
 two companions. The spin axes precess. As the radio beam sweeps the sightline,
 its closest approach sets the phase and its miss angle sets the peak.
 
-<details>
-<summary>Expand the Hamiltonian and the numerical integration step</summary>
+### The Hamiltonian and the integration step
 
 Write $\mathbf u_i=\mathbf p_i/m_i$, $r_{ij}=|\mathbf x_i-\mathbf x_j|$,
 $\mathbf n_{ij}=(\mathbf x_i-\mathbf x_j)/r_{ij}$ and
@@ -118,7 +117,7 @@ We compare the analytical derivatives to automatic differentiation of $H$
 in the [tests](../../cicd/tests/test_pulsar_showcase.py). The [model notes](model.md)
 give physical constants, initial conditions and clock conventions.
 
-</details>
+### From emission time to arrival time
 
 The receiver is inertial on the positive $z$ axis. We omit Solar System motion
 and gravity. Let $D$ be the change since the reference epoch in geometric
