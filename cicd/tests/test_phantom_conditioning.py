@@ -222,6 +222,7 @@ def _assert_probability_samples_match_draw_normalization(samples) -> None:
     )
 
 
+@pytest.mark.requirement("REQ-197", "REQ-198")
 @pytest.mark.parametrize(
     "module",
     [ref_phantom, jax_phantom],
@@ -258,6 +259,7 @@ def test_per_cluster_counts_are_parent_contour_gated_with_equality_and_open_inte
         np.testing.assert_allclose(np.asarray(getattr(counts, field_name)), expected)
 
 
+@pytest.mark.requirement("REQ-239")
 def test_count_matrix_validation_rejects_malformed_count_relations() -> None:
     validate_counts = _require_callable(
         shrinkage,
@@ -290,6 +292,7 @@ def test_count_matrix_validation_rejects_malformed_count_relations() -> None:
         validate_counts(**impossible)
 
 
+@pytest.mark.requirement("REQ-231", "REQ-239")
 @pytest.mark.parametrize(
     "case",
     [
@@ -336,6 +339,7 @@ def test_count_input_validation_rejects_stale_and_malformed_metadata(case) -> No
         _call_count_matrices(jax_phantom, bad_fixture)
 
 
+@pytest.mark.requirement("REQ-115", "REQ-200")
 def test_kish_gate_default_C_min_configurable_and_requires_independent_clusters():
     kish_fn = _require_callable(
         shrinkage,
@@ -365,6 +369,7 @@ def test_kish_gate_default_C_min_configurable_and_requires_independent_clusters(
     )
 
 
+@pytest.mark.requirement("REQ-116", "REQ-193")
 def test_deterministic_gamma_helper_reuses_cluster_weights_across_blocks_and_components():
     block_state = _block_state(num_blocks=2, plateau=True)
     A_cg = np.asarray(
@@ -428,6 +433,7 @@ def test_deterministic_gamma_helper_reuses_cluster_weights_across_blocks_and_com
         np.testing.assert_allclose(np.asarray(getattr(draw, field_name)), expected)
 
 
+@pytest.mark.requirement("REQ-201")
 def test_no_phantom_and_gate_inactive_blocks_reduce_to_classic_race_gammas():
     block_state = _block_state(num_blocks=2, plateau=True)
     A_cg = np.asarray([[0.0, 100.0]], dtype=float)
@@ -460,6 +466,7 @@ def test_no_phantom_and_gate_inactive_blocks_reduce_to_classic_race_gammas():
     )
 
 
+@pytest.mark.requirement("REQ-112", "REQ-177")
 def test_plateau_equality_mass_and_R_component_are_separate_gamma_targets():
     block_state = _block_state(num_blocks=1, plateau=True)
     race_gt = np.asarray([2.0], dtype=float)
@@ -504,6 +511,7 @@ def test_plateau_equality_mass_and_R_component_are_separate_gamma_targets():
     )
 
 
+@pytest.mark.requirement("REQ-116", "REQ-178")
 @pytest.mark.parametrize("num_samples", [1, 7])
 def test_jax_gamma_weighted_samples_are_raw_per_draw_normalization(
         num_samples: int,
@@ -542,6 +550,7 @@ def test_jax_gamma_weighted_samples_are_raw_per_draw_normalization(
     _assert_probability_samples_match_draw_normalization(samples)
 
 
+@pytest.mark.requirement("REQ-116", "REQ-178")
 @pytest.mark.parametrize("num_samples", [1, 7])
 def test_reference_gamma_weighted_samples_are_raw_per_draw_normalization(
         num_samples: int,
@@ -580,6 +589,7 @@ def test_reference_gamma_weighted_samples_are_raw_per_draw_normalization(
     _assert_probability_samples_match_draw_normalization(samples)
 
 
+@pytest.mark.requirement("REQ-111", "REQ-179", "REQ-199")
 def test_singleton_block_stays_two_class_and_correlated_cluster_inflates_variance():
     sample_fn = _require_callable(
         shrinkage,
@@ -662,6 +672,7 @@ def test_singleton_block_stays_two_class_and_correlated_cluster_inflates_varianc
     assert np.var(correlated_p_gt) > 1.25 * np.var(singleton_p[:, 0])
 
 
+@pytest.mark.requirement("REQ-116", "REQ-236")
 def test_gamma_race_components_and_cluster_weights_are_independent_draws():
     draw_fn = _require_callable(
         shrinkage,

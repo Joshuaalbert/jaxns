@@ -4,6 +4,7 @@ import pickle
 
 import jax
 import numpy as np
+import pytest
 from jax import numpy as jnp
 from tensorflow_probability.substrates import jax as tfp
 
@@ -29,6 +30,7 @@ def _angular_prior_model(centre):
     return CONCENTRATION * jnp.cos(angle - centre)
 
 
+@pytest.mark.requirement("REQ-072", "REQ-164")
 def test_periodic_evidence_and_moment_are_rotation_invariant():
     """Moving one physical mode across the chart seam changes no inference."""
     model = Model(prior_model=_angular_prior_model)
@@ -89,6 +91,7 @@ def test_periodic_evidence_and_moment_are_rotation_invariant():
     assert max(estimates) - min(estimates) < 3.0 * max(uncertainties)
 
 
+@pytest.mark.requirement("REQ-071", "REQ-072", "REQ-155")
 def test_distributed_worker_replays_the_configured_periodic_sampler():
     """The serialised worker session owns the same chart/key behaviour."""
     centre = jnp.asarray(-jnp.pi + 0.03)
@@ -134,7 +137,6 @@ def test_distributed_worker_replays_the_configured_periodic_sampler():
             U0=seeds,
             log_L0=log_likelihoods,
         ),
-        sampler_data=None,
     )
 
     first = restored.sampler.get_samples(

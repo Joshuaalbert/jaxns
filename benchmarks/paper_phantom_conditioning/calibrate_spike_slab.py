@@ -28,7 +28,6 @@ from jaxns.results import _incoming_lineages_per_sample
 
 DIMENSION = 8
 ROOT_DEGREE = 30 * DIMENSION
-REPLACEMENT_WIDTH = 10 * DIMENSION
 NUM_SLICES = 10 * DIMENSION
 RETAINED_PHANTOMS = NUM_SLICES - 1
 DEPTH_DLOG_Z = 1e-3
@@ -285,11 +284,11 @@ def main() -> None:
     sampler = UniDimSliceSampler(
         num_slices=NUM_SLICES,
         num_phantom_samples=RETAINED_PHANTOMS,
+        whiten=False,
     )
     nested_sampler = NestedSampler(
         model=model,
         root_allocation_degree=ROOT_DEGREE,
-        replacement_width=REPLACEMENT_WIDTH,
         collect_phantom_samples=True,
         sampler=sampler,
         allocation_target="uniform",

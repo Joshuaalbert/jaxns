@@ -7,9 +7,9 @@ log_dir = ".logs"
 [network]
 coordinator = "tcp://main.example.org:5555"
 
-# Each process owns one device. This width is worker-local and does not enter
-# distributed lineage allocation; values above one use jax.vmap internally.
+# Each worker owns a device and can keep more chains than model inputs.
 [[workers]]
 platform = "gpu"
 device = 0
-batch_size = 4
+batch_size = 8
+likelihood_batch_size = 4

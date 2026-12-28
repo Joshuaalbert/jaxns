@@ -1,28 +1,15 @@
-# Maintained Benchmarks
+# Maintained benchmarks
 
-Benchmarks measure production paths. Model construction, validation, JAX
-compilation, and warm-up must be reported separately from timed steady-state
-execution. Every result records JAX/JAXLIB versions, device, precision,
-sampler budgets, termination condition, random seeds, and phantom setting.
+Use the [public API benchmark suite](../../benchmarks/README.md) for performance
+reviews. It covers three 18D accuracy problems, likelihood work to a precision
+goal and a cheap timed workload in local and distributed processes. Every case
+crosses two allocation policies with two replacement samplers.
 
-The current standard-problem accuracy and performance suite is maintained in
-`benchmarks/issue_247/`. Its report is per problem and compares the latest v2
-release with the current implementation under matched termination,
-live/root-point, and slice settings, with phantom collection both off and on.
-Release-quality summaries use approximately 30 independent seeds per problem.
+Run on controlled hardware. Record the source revision, environment, worker
+configuration, resolved defaults and seeds. Report compilation separately from
+steady-state timing. Compare each problem separately across paired seeds.
+Wall-clock variability on shared CI workers does not determine test outcomes.
 
-Run the existing matrix from the repository root:
-
-```bash
-conda run -n jaxns_py bash benchmarks/issue_247/run_matrix.sh
-```
-
-Benchmarks are reviewed evidence, not timing assertions on shared CI runners.
-
-The original distributed-runtime decision evidence is recorded on issue 252.
-The topology-aware scalar-thread evidence is maintained in
-`benchmarks/issue_267/`: thirty paired accuracy seeds with phantoms off/on,
-scientific work, compile/warm and steady wall time, and complete-chain scaling
-across explicit CPU worker counts. The authenticated TCP lifecycle is covered
-by a real process integration test. GPU batching is not claimed without GPU
-measurements.
+The [study index](../../benchmarks/history.md) links to earlier experiments,
+including the matched v2 release comparison and the original ridge coverage
+measurements. The standard-problem and paper tests keep their own protocols.

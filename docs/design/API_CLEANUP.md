@@ -45,25 +45,29 @@ Execution continues to use its explicitly owned default depth condition.
 Workers receive an immutable session containing the active inputs once per
 registration. This transport copy is derived from State on resumption.
 
-`replacement_width` replaces `shell_size` on the local runner. Distributed
-sampling has no replacement-width setting: workers own batching. Local and
-distributed allocation increments and initial capacities keep their existing
-defaults. Shared resolution must not make the distributed defaults depend on
-worker topology or execute a likelihood in the scientific process.
+The thread schedule determines the eligible replacements. Set
+`likelihood_batch_size` on the local runner for device execution. The default
+`delta_K` is the root degree for every allocation policy.
 
-`UniDimSliceSampler(num_slices, num_phantom_samples=0)` accepts a validated
-count for direct calls. Runners own `collect_phantom_samples` and configure
-all `num_slices - 1` intermediates or zero. The old `max_phantom_samples`
-runner option and sampler collection switch are removed. The deprecated inverse `phantom_burn_in` spelling and the
-unsupported step-out switch are removed. Perfect unit-cube bracketing is the
-implemented transition. The existing random split schedule is preserved.
+Both runners now select `ReflectionSampler()` when `sampler` is omitted.
+For a gradient-free model or a run that used the previous default, choose
+`UniDimSliceSampler(num_slices=5 * D)` explicitly, where
+`D = model.U_ndims(args=args, params=params)`. On resume use the same
+sampler and collection policy as the original run.
+
+Runners own `collect_phantom_samples`. When enabled they retain the first
+`num_cycles - 1` reflection endpoints or `num_slices - 1` slice states.
+Direct sampler calls accept an explicit `num_phantom_samples` count.
+The old `max_phantom_samples` runner option, sampler collection switch,
+inverse `phantom_burn_in` spelling and step-out switch are removed.
+Ordinary slices bracket the full cube chord.
 
 ## Removed surface and migration
 
 - Import `Prior` from `jaxns.priors`. It re-exports the JAXCTX class directly,
   so ordinary model definitions no longer need its dependency's import path.
 - `target_num_live_points` becomes `root_allocation_degree`.
-- `shell_size` becomes `replacement_width` for local execution.
+- Drop `shell_size` and `replacement_width`. Configure model call batching separately.
 - `sample_logZ`, `sample_evidence_mc`, and the former result shrinkage alias are
   replaced by the single `sample_evidence` method.
 - Move constructor `args` and `params` to the run-start call. Resumption

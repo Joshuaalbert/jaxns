@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The pulsar triple · JAXNS pulsar laboratory</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:dark;--bg:#080f1a;--panel:#101b29;--ink:#eef4fc;--muted:#a5b6c8;--dim:#7e96ae;--aqua:#79ece4;--gold:#ffc27b;--rose:#f39bbd;--rule:#233449;--form:#172638}
+body{margin:0;color:var(--ink);background:linear-gradient(180deg,#0c1522,#080f1a 72%);font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;cursor:pointer;accent-color:var(--aqua)}
+button,select{background:var(--form);border:1px solid #2b3e54;color:#dae6f4;border-radius:7px;font-size:13px;line-height:1.4;padding:7px 11px}
+button[aria-pressed="true"],button:hover,select:hover{background:#193a45;color:var(--aqua);border-color:#3f797f}
+button:focus-visible,input:focus-visible,summary:focus-visible,canvas:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+main{max-width:1440px;padding:25px 3.6vw 50px;margin:auto}
+.header,.spread,.toolbar,.row,.legend,.tag,.controls,.time,.metrics{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.spread,.header,.toolbar,.metrics{justify-content:space-between}
+.header{border-bottom:1px solid var(--rule);padding-bottom:16px;margin-bottom:20px}
+.brand{display:flex;align-items:center;gap:13px;font-weight:680;color:#f6f8fc;letter-spacing:.8px}
+.icon{width:33px;height:33px}
+.micro,.tag,small{font:11px/1.4 'SFMono-Regular',Consolas,monospace;letter-spacing:1.45px;color:#9fb3c9;text-transform:uppercase}
+.tag{letter-spacing:1px;border:1px solid #34576a;padding:6px 11px;border-radius:99px;color:#9be1df}
+.tag:before{content:'';width:6px;height:6px;background:var(--aqua);border-radius:50%}
+h1{margin:0 0 6px;letter-spacing:-1.8px;font:500 clamp(32px,4vw,54px)/1.12 Georgia,serif}
+h2{font-size:17px;font-weight:600;letter-spacing:-.15px;margin:0}
+h3{font-size:15px;line-height:1.35;margin:0 0 8px}
+p{color:var(--muted);margin:4px 0 14px}
+.intro{max-width:860px;font-size:16px;margin:0 0 21px}
+.num{font-family:'SFMono-Regular',Consolas,monospace}
+.layout{display:grid;grid-template-columns:minmax(0,1.94fr) minmax(350px,1fr);gap:15px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:15px;overflow:hidden;min-width:0}
+.toolbar{position:absolute;top:16px;left:18px;right:17px;pointer-events:none}
+.toolbar>*{pointer-events:auto}
+.grouper{display:flex;gap:3px;background:#0c1a29c9;border-radius:8px;padding:3px;border:1px solid var(--rule)}
+.grouper button{padding:5px 9px;border-color:transparent;background:transparent;color:#a3b5c9}
+.grouper button[aria-pressed=true]{background:#23394d;color:white}
+.legend{position:absolute;bottom:15px;left:18px;right:18px;gap:15px;font-size:12px;color:#b1c4d8;pointer-events:none}
+.legend label{display:flex;align-items:center;gap:5px;cursor:pointer;pointer-events:auto}
+.legend input{margin:0;width:13px}
+.aq{color:var(--aqua)}
+.gold{color:var(--gold)}
+.rose{color:var(--rose)}
+.time{gap:10px;flex-wrap:nowrap}
+input[type=range]{min-width:52px;margin:0;flex:1;height:15px}
+.time output{font-size:12px;color:#bdd0df}
+.time button{min-width:77px}
+.controls{gap:5px}
+.caption{font-size:13px;color:#afc0d2}
+.metrics{border-bottom:1px solid var(--rule);padding:0 0 14px;margin-bottom:8px;gap:7px}
+.metric{flex:1}
+.metric strong{font:500 clamp(24px,2.3vw,34px)/1.4 Georgia,serif;letter-spacing:-.5px;display:block}
+.metric span{font-size:12px;color:#b0c4d5}
+.metric .aq{color:var(--aqua)}
+.metric .gold{color:var(--gold)}
+.metric em{font:13px system-ui;color:var(--muted)}
+table{font-size:13px;width:100%;border-collapse:collapse}
+td,th{padding:6px 0;text-align:right;border-bottom:1px solid #213247;white-space:nowrap}
+td:first-child,th:first-child{text-align:left;color:#a7bbd0}
+td:nth-child(2){color:#f5f9fd}
+td:last-child{color:#ecabc7}
+tr:last-child td{border-bottom:0}
+th{font-weight:500;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+.callout{padding:13px 2px 2px;font-size:13px;color:#b4c6d8}
+.callout b{font-weight:560;color:white}
+.lower{margin-top:15px;display:grid;grid-template-columns:minmax(0,1.36fr) minmax(365px,1fr);gap:15px}
+.pad{padding:17px 20px}
+.big{font-size:31px;line-height:1.2;font-family:Georgia,serif;color:#c1c7fc}
+.little{font-size:12px;color:#95acc1}
+.chartkey{display:flex;gap:13px;flex-wrap:wrap;font-size:12px;color:#a6bace}
+.chartkey span:before{display:inline-block;height:8px;width:8px;content:'';background:var(--key);border-radius:50%;margin-right:5px}
+details{margin:14px 0 5px;border:1px solid var(--rule);border-radius:10px;padding:12px 20px;background:#101b2975}
+summary{cursor:pointer;color:#c5d6e6;font-weight:500}
+.footer{margin-top:20px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+a{color:var(--aqua)}
+@media(min-width:1450px){main{padding:30px 40px}}
+@media(max-width:1040px){main{padding:18px}
+.layout{grid-template-columns:minmax(0,1.5fr) minmax(325px,1fr)}
+.toolbar{gap:7px}
+.legend{gap:9px}
+.legend .hint{display:none}
+.pad{padding:16px}
+.lower{grid-template-columns:minmax(0,1fr) minmax(355px,1fr)}
+.micro{font-size:10px}}
+@media(max-width:855px){.layout,.lower{grid-template-columns:1fr}
+.header .micro{display:none}
+.metric strong{font-size:31px}
+.intro{font-size:15px}
+.time output{font-size:11px}
+.time{gap:7px}}
+@media(max-width:480px){main{padding:13px 9px 28px}
+.header{margin-bottom:16px;padding:0 4px 10px}
+.brand{font-size:14px;gap:7px}
+.tag{font-size:10px}
+.toolbar{top:9px;left:9px;right:9px}
+.toolbar .grouper button{font-size:11px;padding:4px 6px}
+.legend{left:10px;right:10px;font-size:11px;gap:8px}
+.time button{min-width:57px;padding:5px}
+.controls button{font-size:12px}
+.intro,h1{padding:0 4px}
+h1{letter-spacing:-.85px}
+.micro{letter-spacing:.6px}
+td{font-size:12px}
+th{font-size:10px}
+.chartkey{gap:8px}
+.pad{padding:13px}}
+[hidden]{display:none!important}
+.tabs{display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap}
+.tabs button{padding:10px 18px;border-radius:24px;font-weight:600}
+#pairSection{margin:16px 0}
+#pairFrame{overflow-x:auto;scrollbar-color:#31546a #0b1421;margin:15px 0 6px}
+#pairs{display:block;width:100%;cursor:crosshair}
+#filters{display:flex;flex-wrap:wrap;gap:6px;margin:13px 0 9px}
+#filters button{padding:4px 9px;font-size:12px}
+#pairNote{color:#a1bdd1;min-height:24px;font-size:13px}
+#pairTools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-top:12px;margin-top:8px;border-top:1px solid var(--rule)}
+#tripleStage{position:relative;flex:1;min-height:466px;overflow:hidden}
+#tripleScene{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#tripleScene:active{cursor:grabbing}
+#tripleOrbit{display:flex;flex-direction:column}
+#tripleControls{border-top:1px solid var(--rule);background:#0e1a2a;padding:14px 18px}
+#tripleControls .time{margin:8px 0 12px}
+#tripleControls .time output{width:78px;text-align:right}
+#tripleControls label{font-size:12px;color:var(--muted);width:66px}
+#profile,#delays{display:block;width:100%;height:170px}
+#tripleStats .callout{padding-top:6px}
+#tripleStats .metrics{margin-top:12px}
+#tripleStats .metric strong{font-size:25px}
+.accent{color:#adbbff}
+.line{height:1px;background:var(--rule);margin:14px 0}
+#spinTime{display:flex;flex:1;gap:10px}
+#pairLegend{margin:12px 0}
+#triple .legend{right:8px}
+@media(max-width:855px){#tripleStage{min-height:unset;height:clamp(375px,69vw,530px);flex:unset}
+#profile,#delays{height:155px}}
+@media(max-width:480px){.tabs{gap:5px}
+.tabs button{font-size:12px;padding:8px 10px}
+#tripleControls{padding:9px}
+#triple .legend{gap:7px;left:9px;font-size:11px}
+#filters button{font-size:11px}
+#tripleStage{height:400px}
+.tabs{margin-left:4px}}
+</style></head>
+<body>
+<main>
+<div class="header"><div class="brand"><svg viewBox="0 0 34 34" class="icon" fill="none" aria-hidden="true"><ellipse cx="17" cy="17" rx="17" ry="8" transform="rotate(-34 17 17)" stroke="#84ede2" stroke-width="1.6"/><circle cx="17" cy="17" r="5" fill="#d7f4f7"/><path d="M15 31L19 3" stroke="#ffbd77" stroke-width="1.8"/><circle cx="28" cy="6" r="2.5" fill="#84ede2"/></svg>JAXNS <span class="micro">/ &nbsp; Pulsar timing</span></div>
+<div class="tag">Synthetic experiment</div></div>
+<div class="tabs" aria-label="Experiment"><button id="goTriple" aria-pressed="true">Three-body fit</button><button id="goPairs">Posterior pairs ↘</button></div>
+<div id="triple">
+<h1>A binary around a black hole</h1>
+<p class="intro">A neutron star and a white dwarf orbit each other in about 90 minutes. Follow them through a three-day orbit around a spinning black hole, then zoom in to see the pulsar beam sweep past Earth.</p>
+<div class="layout">
+<section class="panel" id="tripleOrbit">
+<div id="tripleStage">
+<canvas id="tripleScene" tabindex="0" aria-label="Three-body simulation. Drag to rotate, use plus or minus to zoom, arrow keys to rotate."></canvas>
+<div class="toolbar"><div class="grouper"><button id="wide3" aria-pressed="true">System</button><button id="near3">Follow binary</button><button id="sky3">From Earth</button></div>
+<div class="grouper"><button id="less3" aria-label="Zoom out">−</button><button id="reset3">Reset</button><button id="more3" aria-label="Zoom in">+</button></div></div>
+<div class="legend"><span class="aq">● Neutron star</span><span class="accent">● White dwarf</span><span class="gold">↗ Spin</span><span class="hint" style="margin-left:auto">Drag to rotate</span></div>
+</div>
+<div id="tripleControls">
+<div class="spread"><span class="micro" id="summary3"></span><div class="controls"><button id="injected3">Injected</button><button id="next3">Next draw →</button></div></div>
+<div class="time"><label for="pick3">Draw</label><input id="pick3" type="range" min="0" max="48" value="1" aria-label="Select one of the posterior orbits or the injection at zero"><output id="index3"></output></div>
+<div class="time"><button id="play3">▶ Play</button><input id="time3" type="range" min="0" max="61440" value="4200" aria-label="Source coordinate time"><output id="timeLabel"></output></div>
+<div class="time"><label for="zoom3">Zoom</label><input id="zoom3" type="range" min="0" max="3" step=".001" value="0"><output id="zoomLabel"></output></div>
+<div class="spread"><div class="controls"><button id="earlier3">−15 min</button><button id="later3">+15 min</button></div>
+<select id="speed3" aria-label="Simulated time per second"><option value="auto">Auto speed</option><option value="10800">3 h / s</option><option value="360">6 min / s</option><option value="60">1 min / s</option></select></div>
+<div class="little" style="margin-top:11px" id="camera"></div>
+</div>
+</section>
+<section class="panel pad" id="tripleStats">
+<div class="spread"><h2>Inside the binary</h2><span class="micro"><span id="state3">Posterior</span></span></div>
+<div class="metrics"><div class="metric"><span>Star separation</span><strong class="aq" id="sep"></strong></div><div class="metric"><span>Distance to hole</span><strong class="gold" id="bhDist"></strong></div></div>
+<div class="spread"><h2>One beam sweep</h2><span class="little" id="impact"></span></div>
+<canvas id="profile" aria-label="Pulse brightness against pulsar phase"></canvas>
+<div class="time" id="spinTime"><button id="playSpin">▶ Sweep</button><input type="range" id="turn3" min="-500" max="500" step="1" value="0" aria-label="Rotational phase"><output id="ms3"></output></div>
+<p class="caption">One rotation of about 10 ms in slow motion. The profile magnifies the peak. The orbital geometry stays fixed during a sweep.</p>
+<div class="line"></div><h2>One pulse across the band</h2>
+<canvas id="delays" aria-label="Plasma arrival delay by radio frequency"></canvas>
+<div class="time"><label for="dm3" class="little">DM</label><input type="range" min="0" max="300" value="100" step="0.001" id="dm3"><output id="dmLabel"></output></div>
+<div class="callout" id="sweep"></div>
+</section>
+</div>
+<div class="lower">
+<div class="panel pad"><h2>Reading the motion</h2><p class="caption">The three masses move together under Newtonian gravity, the first post-Newtonian correction and leading spin–orbit coupling. A close view subtracts the moving binary centre from both stellar positions. Distances use a single scale. Body sizes, beam length and spin arrows are symbolic.</p><div class="controls"><button id="save3">Save system as PNG</button></div></div>
+<div class="panel pad"><h2>A 29-parameter follow-up</h2><p class="caption">Two campaigns of 24 visits measure pulse phase at three frequencies, peak brightness and beam width. The fit starts from a precise synthetic orbital and spin estimate. Change the draw to see another solution. The predicted pulse times at nine later visits miss by <span id="heldRms">…</span> ms RMS.</p><div id="spinDrift" class="little"></div></div>
+</div>
+<section id="pairSection" class="panel pad">
+<div class="spread"><div><h2>Three-body posterior</h2><div class="caption" id="pairInfo"></div></div>
+<div class="controls"><button id="setSpin">Mass &amp; spin</button><button id="setOrbit">Inner orbit</button><button id="setOuter">Outer orbit</button><button id="setClock">Pulse</button><button id="setAll">All 29</button></div></div>
+<div id="filters"></div>
+<div class="spread"><div class="chartkey" id="pairLegend"><span style="--key:#79ece4">Weighted density</span><span style="--key:#ffbe70">Selected draw</span><span style="--key:#ef92bc">Injected value</span></div>
+</div>
+<div class="little">Diagonal panels show marginal probabilities. Below them, brighter cells carry more weight. Above them, ρ is the weighted linear correlation. Select a cell to load the nearest displayed orbit. Scroll sideways on narrow screens.</div>
+<div id="pairFrame"><canvas id="pairs" tabindex="0" aria-label="Weighted pair plot. Choose variables with the buttons above. Left and right keys change the orbital sample."></canvas></div>
+<div id="pairNote"></div>
+<div id="pairTools"><button id="pairOrbit">View selected orbit ↑</button><button id="pairFlip">Injected</button><button id="pairShuffle">Shuffle</button><button id="savePair">Save pair plot</button><span id="pairDraw" class="little"></span></div>
+</section>
+<section class="panel pad">
+<div class="spread"><h2>How well did the fit predict the third campaign?</h2><span class="micro">Held out · 27 phases</span></div>
+<p class="caption">Each dot is the predicted pulse phase minus the measured phase, converted to milliseconds and wrapped to the closest turn. The bars show 95% predictive intervals including receiver noise. The three frequencies share one underlying orbit.</p>
+<canvas id="forecast3" style="width:100%;height:247px" aria-label="Timing residuals for nine visits in three bands"></canvas>
+<div class="chartkey"><span style="--key:#79ece4">800 MHz</span><span style="--key:#ffbe70">1,400 MHz</span><span style="--key:#ef92bc">2,000 MHz</span></div>
+</section>
+<details><summary>All 29 fitted quantities and their 95% intervals</summary>
+<p class="caption">Masses, periods and spin rates are in the source frame. The orbital angles label the initial conditions. Tilt is measured from the line of sight. The white dwarf spin is still determined mainly by its prior. The redshift measurement sets most of the uncertainty in source mass.</p>
+<div style="overflow:auto"><table id="table3" style="min-width:635px"><thead><tr><th>Quantity</th><th>Unit</th><th>Selected</th><th>Median</th><th>Central 95%</th><th>Injected</th></tr></thead><tbody></tbody></table></div></details>
+<div class="footer"><span class="little">JAXNS · Reflection sampler · Synthetic observations</span></div>
+</div>
+</main>
+<script type="application/json" id="pairData">__PAIR__</script>
+<script>__VIEWER__</script>
+</body></html>

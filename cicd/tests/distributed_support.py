@@ -5,9 +5,10 @@ import time
 
 import jax
 import jax.numpy as jnp
+from jax.typing import DTypeLike
 from tensorflow_probability.substrates import jax as tfp
 
-from jaxns.model import Model
+from jaxns.model import Model, PriorMetadata
 from jaxns.priors import Prior
 from jaxns.pytree import PureDataclassPytree
 
@@ -68,10 +69,10 @@ def quadratic_log_likelihood(u, centre: float = 0.25):
 class ToyModel(PureDataclassPytree):
     centre: float = 0.25
 
-    def _periodic_coordinates(self, args=(), params=None) -> tuple[bool, ...]:
+    def _prior_metadata(self, args=(), params=None) -> PriorMetadata:
         """Match the internal model geometry contract used by runners."""
         del args, params
-        return (False,)
+        return PriorMetadata((False,), ())
 
     def U_ndims(self, args=(), params=None) -> int:
         del args, params
@@ -121,8 +122,8 @@ def periodic_prior_model():
     return 12.0 * jnp.cos(angle + jnp.pi - 0.03)
 
 
-def make_periodic_model() -> Model:
-    return Model(prior_model=periodic_prior_model)
+def make_periodic_model(*, base_dtype: DTypeLike = jnp.float32) -> Model:
+    return Model(prior_model=periodic_prior_model, base_dtype=base_dtype)
 
 
 ToyModel.register_pytree()

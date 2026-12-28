@@ -6,6 +6,7 @@ certify uncertainty calibration when a production run misses structure.
 
 import jax
 import numpy as np
+import pytest
 from jax import numpy as jnp
 
 from jaxns.algorithm.race_tree import build_block_state
@@ -36,6 +37,7 @@ def _root_race(x, log_likelihood):
     return build_block_state(samples, jnp.asarray(count, dtype=jnp.int32))
 
 
+@pytest.mark.requirement("REQ-238", "REQ-242", "REQ-243")
 def test_independent_prior_races_calibrate_evidence_and_converge_in_posterior():
     # Uniform x, L=x^4: Z=1/5 and posterior mean E[x]=5/6.
     # Vary only independent information, keeping the likelihood and inference
@@ -67,6 +69,7 @@ def test_independent_prior_races_calibrate_evidence_and_converge_in_posterior():
     assert posterior_rmse[1] < 0.5 * posterior_rmse[0]
 
 
+@pytest.mark.requirement("REQ-244")
 def test_known_plateau_volumes_and_atoms_converge_with_independent_information():
     repetitions = 128
     keys = jax.random.split(jax.random.PRNGKey(304), repetitions)
@@ -93,6 +96,7 @@ def test_known_plateau_volumes_and_atoms_converge_with_independent_information()
     assert float(concentrations.alpha_eq[1]) == 0.0
 
 
+@pytest.mark.requirement("REQ-245")
 def test_stationary_phantom_conditioning_preserves_analytic_evidence_and_posterior():
     repetitions = 32
     root_count = 128

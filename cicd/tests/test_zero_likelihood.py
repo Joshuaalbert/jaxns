@@ -19,12 +19,12 @@ from jaxns.shrinkage import reference as ref_phantom
 from jaxns.state import State
 
 
+@pytest.mark.requirement("REQ-150")
 @pytest.mark.parametrize("zero_log_likelihood", [-jnp.inf, jnp.nan])
 def test_zero_likelihood_prior_mass_is_retained_in_evidence(zero_log_likelihood):
     runner = NestedSampler(
         model=Model(half_prior_model),
         root_allocation_degree=1024,
-        replacement_width=8,
         max_samples=2048,
     )
     state = runner.initialise(
@@ -45,6 +45,7 @@ def test_zero_likelihood_prior_mass_is_retained_in_evidence(zero_log_likelihood)
     np.testing.assert_allclose(jnp.exp(sampled.log_Z_mean), 0.5, atol=0.05)
 
 
+@pytest.mark.requirement("REQ-159", "REQ-165")
 @pytest.mark.parametrize("num_slices", [4, 32])
 @pytest.mark.parametrize("zero_log_likelihood", [-jnp.inf, jnp.nan])
 def test_root_draws_and_zero_contour_chains_have_different_support(
@@ -70,7 +71,6 @@ def test_root_draws_and_zero_contour_chains_have_different_support(
             ),
             log_L0=jnp.zeros((width,)),
         ),
-        sampler_data=None,
         from_root=jnp.arange(width) < width // 2,
     )
     execute = jax.jit(lambda r: sample_request(
@@ -103,6 +103,7 @@ def test_root_draws_and_zero_contour_chains_have_different_support(
     np.testing.assert_array_equal(all_roots.phantom_samples.valid_mask, False)
 
 
+@pytest.mark.requirement("REQ-213")
 @pytest.mark.parametrize("zero_log_likelihood", [-jnp.inf, jnp.nan])
 def test_zero_plateau_survives_allocation_and_checkpoint_round_trip(
         tmp_path, zero_log_likelihood,
@@ -110,7 +111,6 @@ def test_zero_plateau_survives_allocation_and_checkpoint_round_trip(
     runner = NestedSampler(
         model=Model(half_prior_model),
         root_allocation_degree=128,
-        replacement_width=8,
         delta_K=128,
         max_samples=2048,
         collect_phantom_samples=True,
@@ -147,6 +147,7 @@ def test_zero_plateau_survives_allocation_and_checkpoint_round_trip(
         np.testing.assert_allclose(jnp.exp(evidence.log_Z_mean), 0.5, atol=0.1)
 
 
+@pytest.mark.requirement("REQ-197")
 def test_zero_contour_phantoms_cannot_inform_zero_plateau_mass():
     # The first cluster is a root draw, the second a chain above actual zero.
     inputs = {

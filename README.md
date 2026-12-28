@@ -147,16 +147,42 @@ chain to move across an artificial seam without changing the prior measure.
 The declaration applies to the complete realised prior; cyclic categorical
 variables are not supported.
 
-Periodic coordinates currently require isotropic slice directions. Runs begin
-with exact isotropic directions, and `state.iso_directions()` explicitly keeps
-or returns a state to that mode. Calling `state.fit_gmm_directions(...)` for a
-periodic model fails because the Euclidean GMM can split a seam-crossing mode;
-toroidal GMM geometry is tracked in
-[issue #276](https://github.com/Joshuaalbert/jaxns/issues/276). The
-[Jones-scalar example](docs/examples/Jones_scalar_modelling.ipynb) demonstrates
-a periodic calibration phase together with DTEC, clock, and unknown noise.
+The default reflection sampler wraps periodic coordinates as it moves.
+`UniDimSliceSampler` uses isotropic directions for periodic models.
+On nonperiodic multidimensional models it whitens directions using the
+covariance above the contour. Set
+`whiten=False` for explicitly isotropic sampling. Exact-Hessian slice
+directions and midpoint reflections support differentiable models.
 
 ## Run nested sampling locally
+
+Both runners use `ReflectionSampler()` when you omit `sampler`. This requires
+a log likelihood that JAX can differentiate in unit-cube coordinates.
+Reflections use `max(18, D)` cycles for
+`D` unit-cube coordinates, with one coordinate slice and ten midpoint steps
+per cycle. The runner learns the step size and keeps unit velocity scales.
+Set `adapt_velocity=True` to learn diagonal scales or `adapt_step_size=False`
+to keep the initial central step.
+
+For a model without usable gradients, pass
+`sampler=UniDimSliceSampler(num_slices=5 * D)` to keep the previous slice
+schedule. Reflection warns about integer, Boolean and other discrete prior
+outputs. Their coordinates can still move, but gradients through the discrete
+values cannot guide the trajectory.
+
+For an expensive model, try `likelihood_batch_size=4` on `NestedSampler`.
+Use one for scalar conditional likelihoods. Both samplers share this option.
+The allocation increment `delta_K` defaults to the number of roots.
+Exact-Hessian directions are opt-in through
+`UniDimSliceSampler(num_slices=90, use_exact_hessian=True)`. The sampler
+settings and derivative costs are described in the
+[constrained sampler guide](docs/user-guide/constrained_samplers.rst).
+The [benchmark examples](benchmarks/README.md) compare these defaults on
+curved and multimodal likelihoods and show how to time a local or distributed run.
+
+For a full multi-node experiment, [time a pulsar binary orbiting a spinning black
+hole](showcase/pulsar/README.md). Fit 29 parameters across GPU and CPU workers,
+check the evidence independently, then explore the orbits and posterior in a browser.
 
 ```python
 from jaxns.core import NestedSampler
@@ -195,44 +221,40 @@ posterior = results.resample(1000, key=jax.random.PRNGKey(7))
 mean_slope = posterior.integrate_fn_over_posterior(lambda x: x["slope"])
 ```
 
-Phantom collection and evidence conditioning are separate choices. The
-runner retains every intermediate state from each chain when collection is
-enabled: `num_slices - 1` phantoms, with the final transition reserved for the
-classic replacement. This policy also applies to explicitly supplied samplers.
-At evidence time, `num_phantoms=None` uses every retained state; an explicit
-value uses that many states from the same start prefix without rerunning nested
-sampling. Retaining more states increases result/checkpoint memory, while a
-shorter evidence prefix is physically sliced before JAX compilation so its
-unused suffix adds no MC-kernel work.
+Leave phantom collection off (the default) for posterior samples or classic
+evidence. Enable it before a run when you want to compare evidence estimates
+from the same tree. Conditioning can improve the point estimate and can also
+give optimistic error bars. Independent runs help assess the uncertainty.
+The guide shows how to compare both estimates and when the extra storage is
+worthwhile. [Phantom collection and evidence conditioning](docs/user-guide/phantom_conditioning.rst).
 
-Classic conditioning is the default for Monte Carlo evidence. Set
-`phantom_conditioning=True` to use retained phantoms. See the
-[API migration note](docs/design/API_CLEANUP.md) for the removed v2 names and
-the model-independent constrained-sampler interface.
+The [API migration note](docs/design/API_CLEANUP.md) covers the v2 names and
+the model-independent sampler interface.
 
-A fixed-seed CPU run of the example above produces this summary:
+The [quick-start demo](cicd/demos/readme_quick_start.py) produced this
+summary on CPU with JAX 0.11.1 and seed 6.
 
 ```text
 --------
-Termination Conditions:
-Small remaining evidence
+Run status:
+No hard termination reason
 --------
-likelihood evals: 50435
-classic samples: 818
-phantom samples: 1516
-likelihood evals / sample: 61.7
+likelihood evals: 157035
+classic samples: 606
+phantom samples: 9282
+likelihood evals / sample: 259.1
 --------
-logZ (classic expected)=-0.38 +- 0.28
+logZ (classic expected)=-0.31 +- 0.28
 max(logL)=5.31
-H=4.74
-posterior ESS (Kish)=109.5
-likelihood evals / posterior ESS: 460.8
+H=4.68
+posterior ESS (Kish)=238.5
+likelihood evals / posterior ESS: 658.5
 --------
 intercept: mean +- std.dev. | MAP est. | max(L) est.
 intercept: 0.09 +- 0.11 | 0.1 | 0.09
 --------
 slope: mean +- std.dev. | MAP est. | max(L) est.
-slope: 1.69 +- 0.17 | 1.69 | 1.71
+slope: 1.71 +- 0.18 | 1.7 | 1.71
 --------
 ```
 
@@ -242,9 +264,13 @@ slope: 1.69 +- 0.17 | 1.69 | 1.71
 
 ![Classic and phantom-conditioned sampled log-evidence against the exact analytic value](docs/_static/readme_quick_start/evidence.png)
 
-The plots show the posterior geometry, sampler diagnostics, and both evidence
-conditioning modes. Across 30 independent runs, phantom conditioning was
-calibrated against the analytic evidence and reduced RMSE from 0.297 to 0.232.
+For this regression we can check the evidence analytically. Across 30 CPU
+runs with reflection (seeds 0–29, 4,096 evidence draws per method per run),
+conditioning on all 17 intermediate endpoints reduced the root mean square
+error in log evidence from **0.308 to 0.113 nats**. The exact value fell within
+two reported standard deviations in 28 of 30 classic runs and 29 of 30
+conditioned runs. The [pulsar example](https://github.com/Joshuaalbert/jaxns/discussions/340)
+shows why smaller error bars can be misleading on a different model.
 
 Custom stopping goals, resumable checkpoints, posterior resampling, and
 advanced sampler options are covered in the
@@ -255,7 +281,9 @@ advanced sampler options are covered in the
 
 For expensive likelihoods, JAXNS can use a dynamic pool of CPU, GPU, and TPU
 workers across one machine or a trusted cluster. Workers can join, leave, or
-recover without restarting the scientific run.
+recover without restarting the scientific run. To try a real inference workflow,
+[measure a gravitational lens time delay](showcase/quasar/README.md) from two
+simulated quasar light curves and compare the fit with an independent calculation.
 
 See the executable [run-pattern design](docs/design/interface/run_pattern.py)
 for setup, configuration, recovery, and checkpoint examples.
@@ -272,6 +300,73 @@ Bug reports and contributions are welcome through GitHub issues and pull
 requests.
 
 # Change Log
+
+## JAXNS 3.1.0
+
+### Sampling and precision
+
+- Both runners now default to [`ReflectionSampler()`](https://github.com/Joshuaalbert/jaxns/discussions/205).
+  It requires JAX gradients and warns about prior outputs whose dtype is
+  neither floating nor complex. Each replacement uses `max(18, D)` cycles by
+  default, with one coordinate slice and ten midpoint reflections per cycle.
+  Step size adapts online. Velocity scaling is opt-in. Compatible checkpoints
+  retain the learned settings and the unfinished tuning window.
+- To keep the previous sampling schedule, pass
+  `sampler=UniDimSliceSampler(num_slices=5 * D)` for `D` unit-cube coordinates.
+  It whitens directions for multidimensional models without periodic coordinates.
+  The covariance fit excludes the seed’s group and refreshes every e-fold of
+  prior volume by default. Set `whiten=False` for isotropic directions.
+- `UniDimSliceSampler(num_slices=90, use_exact_hessian=True)` corrects for the change
+  in direction probability between endpoints. This option computes dense
+  Hessians and eigendecompositions. See the [sampler guide](docs/user-guide/constrained_samplers.rst)
+  for costs and settings.
+- `Model(prior_model, base_dtype=jnp.float64)` selects float64 unit-cube
+  coordinates and unconstrained optimization parameters when JAX x64 is
+  enabled. The default stays float32. Priors and likelihoods control their
+  own arithmetic. See [model precision](docs/user-guide/advanced_usage.rst).
+- `allocation_target` accepts a single policy name or a dictionary of
+  relative weights for `uniform`, `evidence_improving` and `posterior_improving`.
+  Both runners now default `delta_K` to the root count for every policy.
+
+### Likelihood evaluation and distributed runs
+
+- The built-in samplers batch ready model evaluations across chains. The
+  local `NestedSampler` automatically groups up to eight proposals or 32 prior
+  draws. Set `likelihood_batch_size=1` to preserve scalar `jax.lax.cond`
+  execution, or choose a larger limit for vectorization. Unused slots in
+  partial batches do not contribute to results or reported evaluation counts.
+- [Distributed workers](docs/user-guide/laptop_to_cluster.rst) can return
+  completed chains and refill their slots while other chains keep running.
+  Set `batch_size` for concurrent chains and `likelihood_batch_size` for
+  simultaneous model inputs on each worker. Supplying one sets both, and
+  omitting both selects one. New counters separate worker execution,
+  compilation and coordinator activity.
+
+### Fixes and examples
+
+- Fixed slice bounds for seeds on cube faces and preserved the random batch
+  when sample storage grows. Host validation now uses linear memory for tied
+  likelihoods. Isotropic directions use a float64 Gaussian transform and
+  normalization before rounding to the cube dtype.
+- Added the 18D curved ridge to the standard tests. The [benchmark suite](benchmarks/README.md)
+  compares evidence accuracy, posterior recovery, work and timings on the
+  ridge, a weak mode and 256 modes. See [phantom conditioning](docs/user-guide/phantom_conditioning.rst)
+  for interpreting evidence uncertainty across independent runs.
+- The [pulsar triple](showcase/pulsar/README.md) and [lensed quasar](showcase/quasar/README.md)
+  walkthroughs include heterogeneous worker configurations, independent
+  numerical checks and offline interactive viewers.
+
+### Upgrading from 3.0.0
+
+- Remove `replacement_width` from `NestedSampler`. Use `likelihood_batch_size`
+  to cap simultaneous local calls. Set `delta_K` explicitly to retain a particular
+  allocation increment, especially for local evidence or posterior improvement.
+- Remove `state.fit_gmm_directions()`, `state.gmm_directions()` and
+  `state.iso_directions()`. Choose the direction strategy on the sampler.
+- Finish existing runs with the version that wrote their checkpoints.
+  Upgrade clients, coordinators and workers together to runtime protocol 8.
+  Changes to direction generation, allocation and floating-point reductions
+  can change the sample sequence for a given seed.
 
 26 Aug, 2026 -- JAXNS 3.0.0. Major paper-driven core and public API update:
 

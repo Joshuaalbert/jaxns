@@ -1,5 +1,6 @@
 import numpy as np
 import pylab as plt
+import pytest
 from jax import jit, random
 from jax import numpy as jnp
 from sklearn.datasets import make_blobs
@@ -13,6 +14,7 @@ from jaxns.sampling.gmm import (
 )
 
 
+@pytest.mark.requirement("REQ-250")
 def test_em_gmm():
     data = jnp.array([[1.0, 1.0], [1.1, 1.1], [1.2, 1.2], [4.0, 4.0], [4.1, 4.1], [4.2, 4.2]])
     n_components = 2
@@ -22,6 +24,7 @@ def test_em_gmm():
     assert jnp.all(cluster_id == jnp.asarray([1, 1, 1, 0, 0, 0]))
 
 
+@pytest.mark.requirement("REQ-250")
 def test_blob_decomp():
     key = random.PRNGKey(42)
 
@@ -47,6 +50,7 @@ def test_blob_decomp():
         assert accuracy == 1.
 
 
+@pytest.mark.requirement("REQ-250")
 def test_warm_weighted_fit_matches_numpy_reference():
     data = jnp.asarray([
         [-2.1, -1.8],
@@ -97,6 +101,7 @@ def test_warm_weighted_fit_matches_numpy_reference():
     assert normalized_weights[-1] == 0.0
 
 
+@pytest.mark.requirement("REQ-250")
 def test_masked_non_finite_storage_cannot_poison_fit():
     data = jnp.asarray([
         [-1.0, -1.1],

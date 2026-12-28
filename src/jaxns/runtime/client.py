@@ -34,12 +34,12 @@ from jaxns.runtime.protocol import (
     STATUS,
     TASK,
     decode_header,
+    decode_status,
     encode_header,
 )
 
 if TYPE_CHECKING:
     from jaxns.runtime.session import WorkerSession
-    from jaxns.sampling.ellipsoid import SamplerData
     from jaxns.sampling.protocol import (
         ConstrainedSampleBatch,
         ConstrainedSampleRequest,
@@ -50,35 +50,6 @@ if TYPE_CHECKING:
 
 class RuntimeUnavailableError(RuntimeError):
     """The configured local supervisor did not answer before the deadline."""
-
-
-def _sampler_batch_group(sampler_data: SamplerData | None) -> str:
-    """Fingerprint direction state while excluding observational counters.
-
-    GMM fit bookkeeping and completed-chain counters travel in ``State`` for
-    diagnostics and warm-refit policy, but workers do not read them when they
-    draw a direction. Including those counters would make otherwise identical
-    refills incompatible and silently collapse a worker's configured vmap.
-    """
-    execution_state = (
-        None
-        if sampler_data is None
-        else (
-            sampler_data.mixture,
-            sampler_data.centres,
-            sampler_data.radii,
-            sampler_data.rotations,
-            sampler_data.log_volumes,
-            sampler_data.log_L_at_mean,
-            sampler_data.valid,
-            sampler_data.enabled,
-            sampler_data.iso_prob,
-        )
-    )
-    return hashlib.sha256(pickle.dumps(
-        execution_state,
-        protocol=pickle.HIGHEST_PROTOCOL,
-    )).hexdigest()
 
 
 class SupervisorClient:
@@ -285,8 +256,8 @@ class SupervisorClient:
         if not tasks:
             raise ValueError("At least one distributed task is required.")
         task_ids = []
-        batch_groups = []
         payloads = []
+        groups = []
         for task_id, request in tasks:
             width = int(request.log_L_constraints.shape[0])
             if width != 1:
@@ -294,8 +265,17 @@ class SupervisorClient:
                     "Distributed tasks are scalar logical threads; worker-local "
                     "batch_size controls vmap grouping."
                 )
+            if not request.valid[0]:
+                raise ValueError("An inactive lane cannot be submitted as a worker task.")
             task_ids.append(task_id)
-            batch_groups.append(_sampler_batch_group(request.sampler_data))
+            # A worker shares frozen factors or a peak across the batch.
+            # Each lane keeps its own seed and selects its factor by seed ID.
+            # Sentinel children are direct prior draws. Never interleave
+            # them with resumable constrained chains in a worker slot.
+            group = SAMPLE if request.directions is None else hashlib.sha256(
+                pickle.dumps(request.directions, protocol=pickle.HIGHEST_PROTOCOL),
+            ).hexdigest()
+            groups.append(("prior-" if request.from_root[0] else "") + group)
             payloads.append(pickle.dumps(
                 request,
                 protocol=pickle.HIGHEST_PROTOCOL,
@@ -303,7 +283,7 @@ class SupervisorClient:
         self._submit_payloads(
             session_id,
             task_ids,
-            batch_groups,
+            groups,
             [SAMPLE] * len(task_ids),
             payloads,
         )
@@ -445,6 +425,9 @@ class SupervisorClient:
                 raise RuntimeError(
                     f"Expected {command!r}, received {observed!r}."
                 )
+            if command == STATUS:
+                payload, = payloads
+                return decode_status(header, payload)
             return header
 
     def _receive_until(

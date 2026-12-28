@@ -360,17 +360,16 @@ def main() -> None:
     model, truth = PAPER_CASES[args.case].build()
     dimension = int(model.U_ndims())
     root_degree = 30 * dimension
-    replacement_width = 10 * dimension
     num_slices = SLICE_TRANSITIONS_PER_DIMENSION * dimension
     retained_phantoms = num_slices - 1
     sampler = UniDimSliceSampler(
         num_slices=num_slices,
         num_phantom_samples=retained_phantoms,
+        whiten=False,
     )
     nested_sampler = NestedSampler(
         model=model,
         root_allocation_degree=root_degree,
-        replacement_width=replacement_width,
         collect_phantom_samples=True,
         sampler=sampler,
         allocation_target="uniform",
@@ -467,60 +466,18 @@ def main() -> None:
                 goal_progress = []
                 run_started = time.perf_counter()
                 fit_seconds = []
-                if args.direction == "isotropic":
-                    goal_stage = "isotropic_to_0.05"
-                    goal_target = GOAL_LOG_Z_UNCERT
-                    state = nested_sampler.run_until_goal(
-                        goal_condition,
-                        depth_cond=depth_condition,
-                        key=key,
+                if args.direction == "gmm":
+                    raise ValueError(
+                        "To generate a historical GMM tree, run this benchmark "
+                        "at commit 7e37d56. Existing archived trees can be analysed here."
                     )
-                else:
-                    # Staging is explicit user policy. The single-mode cases
-                    # use one component; the two-component spike--slab cases
-                    # ask for two rather than letting execution infer modes.
-                    num_components = (
-                        2
-                        if args.case in (
-                            "spike_slab",
-                            "correlated_spike_slab8",
-                        )
-                        else 1
-                    )
-                    goal_stage = "isotropic_to_0.2"
-                    goal_target = FIRST_GMM_LOG_Z_UNCERT
-                    state = nested_sampler.run_until_goal(
-                        goal_condition,
-                        depth_cond=depth_condition,
-                        key=key,
-                    )
-                    fit_started = time.perf_counter()
-                    state = state.fit_gmm_directions(
-                        num_components=num_components,
-                        iso_prob=1e-2,
-                    )
-                    jax.block_until_ready(state)
-                    fit_seconds.append(time.perf_counter() - fit_started)
-
-                    goal_stage = "gmm_to_0.1"
-                    goal_target = SECOND_GMM_LOG_Z_UNCERT
-                    state = nested_sampler.resume_until_goal(
-                        state,
-                        goal_condition,
-                        depth_cond=depth_condition,
-                    )
-                    fit_started = time.perf_counter()
-                    state = state.fit_gmm_directions()
-                    jax.block_until_ready(state)
-                    fit_seconds.append(time.perf_counter() - fit_started)
-
-                    goal_stage = "gmm_to_0.05"
-                    goal_target = GOAL_LOG_Z_UNCERT
-                    state = nested_sampler.resume_until_goal(
-                        state,
-                        goal_condition,
-                        depth_cond=depth_condition,
-                    )
+                goal_stage = "isotropic_to_0.05"
+                goal_target = GOAL_LOG_Z_UNCERT
+                state = nested_sampler.run_until_goal(
+                    goal_condition,
+                    depth_cond=depth_condition,
+                    key=key,
+                )
                 jax.block_until_ready(state)
                 run_seconds = time.perf_counter() - run_started
                 run_started = None
@@ -677,7 +634,7 @@ def main() -> None:
             "truth_log_Z": float(truth),
             "dimension": dimension,
             "root_degree": root_degree,
-            "replacement_width": replacement_width,
+            "likelihood_batch_size": nested_sampler.likelihood_batch_size,
             "num_slices": num_slices,
             "maximum_retained_phantoms_per_chain": retained_phantoms,
             "phantom_multipliers": list(
@@ -695,7 +652,7 @@ def main() -> None:
                 else None
             ),
             "gmm_num_components": (
-                state.sampler_data.centres.shape[0]
+                (2 if args.case in ("spike_slab", "correlated_spike_slab8") else 1)
                 if args.direction == "gmm"
                 else None
             ),

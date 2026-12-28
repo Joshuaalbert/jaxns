@@ -8,6 +8,8 @@ analysis and rendering scripts are documented in
 Some historical protocol identifiers and default directory names contain
 `10d`, but the model definitions in `cases.py` use dimension 8.
 
+Use the [original sampler revision](https://github.com/Joshuaalbert/jaxns/tree/7e37d5636aa3285a12ff7a9b06b4827787bbdc58/benchmarks/paper_phantom_conditioning) to generate the archived GMM protocol. The current runner can analyse those saved trees and explicitly selects isotropic slices for new isotropic runs.
+
 This benchmark isolates the paper's main statistical claim. Each seed creates
 one race tree with either isotropic directions or an explicitly staged GMM
 direction fit and retained phantom clusters.

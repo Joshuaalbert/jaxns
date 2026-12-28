@@ -9,6 +9,7 @@ from benchmarks.paper_phantom_conditioning.summarise_directions import (
 )
 
 
+@pytest.mark.requirement("REQ-132", "REQ-255")
 def test_mode_mass_uses_classic_expected_posterior_once():
     """Phantom-prefix choice cannot alter a completed tree's posterior."""
     log_dp = np.log(np.asarray([0.1, 0.2, 0.3, 0.4]))  # [N]
@@ -19,6 +20,7 @@ def test_mode_mass_uses_classic_expected_posterior_once():
     assert mode_mass == pytest.approx(0.4)
 
 
+@pytest.mark.requirement("REQ-017", "REQ-132", "REQ-255")
 def test_mode_mass_rejects_non_sample_aligned_membership():
     """A diagnostic cannot silently classify a different sample axis."""
     log_dp = np.log(np.asarray([0.25, 0.75]))  # [N]
@@ -28,6 +30,7 @@ def test_mode_mass_rejects_non_sample_aligned_membership():
         classic_mode_mass(log_dp, first_mode)
 
 
+@pytest.mark.requirement("REQ-132", "REQ-255")
 def test_prefix_records_reject_posterior_diagnostics():
     """Historical prefix-specific spike masses cannot enter new tables."""
     records = [{
@@ -41,6 +44,7 @@ def test_prefix_records_reject_posterior_diagnostics():
         _validate_posterior_schema(records)
 
 
+@pytest.mark.requirement("REQ-255")
 def test_classic_runner_constructs_sampler_on_develop(tmp_path, monkeypatch):
     """Default runs must not require the experimental phantom-seeding API."""
     from benchmarks.paper_phantom_conditioning import run

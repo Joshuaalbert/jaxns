@@ -82,6 +82,31 @@ run starts and is stored on its state for continuation. Most models need no
 It does not by itself request a particular evidence uncertainty; a precision
 goal is shown below.
 
+Choosing coordinate precision
+-----------------------------
+
+By default, ``Model`` uses ``jnp.float32`` for the unit-cube coordinates sampled
+by ``realise()`` and the unconstrained values initialised by ``parameter()``.
+This default also applies when JAX x64 is enabled. If small changes in a cube
+coordinate produce large changes in log likelihood, select float64 when
+constructing the model.
+
+.. code-block:: python
+
+   jax.config.update("jax_enable_x64", True)
+   model = Model(prior_model=prior_model, base_dtype=jnp.float64)
+   runner = NestedSampler(model=model)
+
+The prior distributions and likelihood still determine the precision of their
+own calculations. For example, give a uniform prior float64 bounds when its
+physical values also need that precision. A float64 coordinate takes twice
+the storage of a float32 coordinate. Changing precision can also change the
+draws obtained from a given seed.
+
+Workers use the registered model's precision. A resumed run uses the model
+saved in its checkpoint. To change precision, start a new run and initialise
+any optimisation parameters with the new model.
+
 Combining optimisation with nested sampling
 -------------------------------------------
 
@@ -277,8 +302,9 @@ the classic race tree fixed. Observations from one chain are treated as a
 cluster, with shared random weighting, rather than as independent replacements.
 A participating-cluster threshold limits conditioning where support is sparse.
 
-Enable retention before sampling. This example keeps all intermediate states
-of the default slice chain, whose length is five times the model dimension:
+Enable retention before sampling. With the default reflection sampler this
+keeps the first ``max(18, dimension) - 1`` cycle endpoints of each chain.
+The last endpoint is the classic replacement.
 
 .. code-block:: python
 
@@ -355,9 +381,20 @@ not an autocorrelation-adjusted independent sample count.
 ``root_allocation_degree`` controls the initial root population. ``delta_K``
 controls the amount of added allocation: a uniform target increment for the
 uniform policy, or the peak additional allocation for a utility policy.
-``replacement_width`` on the local runner and worker batch sizes in a
-distributed run control execution parallelism separately from these scientific
+By default ``delta_K`` equals the root degree for all policies.
+``likelihood_batch_size`` on the local runner and individual worker settings
+control execution parallelism separately from these scientific
 budgets. ``unlimited_samples=True`` allows the sample buffers to grow as needed.
+
+For a fixed mixture, pass a dictionary to the same argument. For example,
+``allocation_target={"evidence_improving": 3, "posterior_improving": 1}``
+assigns 75 percent weight to the evidence utility and 25 percent to posterior
+utility. Each utility is normalized to its own peak. A ``"uniform"`` entry
+weights the deficit relative to the ordinary absolute uniform target. The
+runner combines these per-contour deficits and rounds up once. Beyond the
+observed race only the weighted uniform target extends the tail. Weights must
+be finite and nonnegative with at least one positive entry. A single positive
+entry has the same behavior and defaults as its string spelling.
 
 A useful sequence is to establish evidence accuracy, inspect the represented
 posterior, then request more effective posterior samples. Continue the same

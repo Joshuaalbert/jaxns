@@ -7,6 +7,7 @@ from jax import random
 from jaxns.random_utils import random_ortho_matrix, resample_indicies
 
 
+@pytest.mark.requirement("REQ-257")
 @pytest.mark.parametrize("dimension", [1, 2, 3, 4, 5])
 def test_random_ortho_matrix(dimension):
     draw = jax.jit(
@@ -32,12 +33,14 @@ def test_random_ortho_matrix(dimension):
         np.testing.assert_allclose(jnp.linalg.det(M), 1, atol=1e-6)
 
 
+@pytest.mark.requirement("REQ-257")
 def test_random_ortho_normal_matrix():
     for i in range(100):
         H = random_ortho_matrix(random.PRNGKey(0), 3)
         assert jnp.all(jnp.isclose(H @ H.T, jnp.eye(3), atol=1e-6))
 
 
+@pytest.mark.requirement("REQ-258")
 def test_resample_indicies():
     n = 100
     sample_key = random.PRNGKey(42)
@@ -51,6 +54,7 @@ def test_resample_indicies():
     assert np.unique(indices).size == n
 
 
+@pytest.mark.requirement("REQ-258")
 @pytest.mark.parametrize("num_total", [1, 2, 3, 7, 11])
 def test_resample_indices_uniform_with_replacement(num_total):
     num_draws = 20_000

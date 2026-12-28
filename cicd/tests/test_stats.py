@@ -1,3 +1,4 @@
+import pytest
 from jax import numpy as jnp
 from jax import random
 
@@ -7,6 +8,7 @@ from jaxns.stats_utils import (
 )
 
 
+@pytest.mark.requirement("REQ-260")
 def test_effective_sample_size_kish_uses_posterior_weights():
     log_weights = jnp.log(jnp.asarray([0.5, 0.25, 0.25]))
 
@@ -16,6 +18,7 @@ def test_effective_sample_size_kish_uses_posterior_weights():
     assert jnp.isclose(ess, expected)
 
 
+@pytest.mark.requirement("REQ-241")
 def test_linear_to_log_stats():
     Z = jnp.exp(random.normal(key=random.PRNGKey(42), shape=(1000000,)))
     Z_mu = jnp.mean(Z)

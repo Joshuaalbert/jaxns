@@ -35,9 +35,11 @@ from jaxns.distributed_core import (
     _change_reservations,
     _depth_status,
     _planning_state,
+    _submit_pending,
 )
 from jaxns.model import Model
 from jaxns.runtime.client import RuntimeUnavailableError
+from jaxns.runtime.protocol import EVALUATE, SAMPLE, TASK, decode_header, encode_header
 from jaxns.samples import PhantomSamples, SeedPoint
 from jaxns.sampling.batching import (
     evaluate_request,
@@ -46,6 +48,8 @@ from jaxns.sampling.batching import (
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
+    LikelihoodEvaluation,
+    LikelihoodRequest,
 )
 
 
@@ -67,7 +71,6 @@ def _local_checkpoint(
         depth_condition=runner.depth_condition,
         allocation_target=runner.allocation_target,
         delta_K=config.delta_K,
-        replacement_width=1,
     ).initialise(key)
     return DistributedState(
         state=state,
@@ -82,6 +85,7 @@ def _local_checkpoint(
     )
 
 
+@pytest.mark.requirement("REQ-016", "REQ-042", "REQ-147", "REQ-148", "REQ-213")
 def test_distributed_resume_registers_the_checkpoint_model(monkeypatch):
     from jaxns.runtime.client import SupervisorClient
 
@@ -118,6 +122,7 @@ def test_distributed_resume_registers_the_checkpoint_model(monkeypatch):
     assert float(registered[0].model.log_likelihood(jnp.asarray(0.25))) == 0.0
 
 
+@pytest.mark.requirement("REQ-026", "REQ-027", "REQ-148")
 def test_local_distributed_handoff_preserves_state_and_keys(tmp_path):
     runner = NestedSampler(model=make_toy_model(), root_allocation_degree=3)
     state = runner.initialise(jax.random.PRNGKey(301))
@@ -137,6 +142,7 @@ def test_local_distributed_handoff_preserves_state_and_keys(tmp_path):
     assert int(distributed.reservations.num_reserved) == 0
 
 
+@pytest.mark.requirement("REQ-027")
 @pytest.mark.parametrize("change", [
     {"depth_reached": jnp.asarray(False)},
     {"needs_growth": jnp.asarray(True)},
@@ -152,6 +158,7 @@ def test_local_handoff_rejects_incomplete_continuation(change):
         DistributedState.from_state(dataclasses.replace(state, **change))
 
 
+@pytest.mark.requirement("REQ-027", "REQ-058")
 def test_distributed_to_state_rejects_unfinished_work():
     state = NestedSampler(
         model=make_toy_model(), root_allocation_degree=3,
@@ -168,37 +175,7 @@ def test_distributed_to_state_rejects_unfinished_work():
             unfinished.to_state()
 
 
-def test_distributed_directions_change_only_at_drained_boundaries():
-    """Direction geometry is scientific state, never in-flight task state."""
-    runner = DistributedNestedSampler(
-        model=make_toy_model(),
-        coordinator_port=5555,
-        root_allocation_degree=4,
-        initial_capacity=8,
-    )
-    assert runner._resolve_config(runner.model, (), None).delta_K == 4
-    checkpoint = _local_checkpoint(runner, jax.random.PRNGKey(246))
-
-    fitted = checkpoint.fit_gmm_directions(
-        num_iterations=3,
-        iso_prob=0.01,
-    )
-    assert fitted.state.sampler_data.centres.shape == (1, 1)
-    assert bool(fitted.state.sampler_data.enabled)
-    isotropic = fitted.iso_directions()
-    assert not bool(isotropic.state.sampler_data.enabled)
-    restored = isotropic.gmm_directions()
-    assert bool(restored.state.sampler_data.enabled)
-
-    active = dataclasses.replace(restored, depth_active=True)
-    with pytest.raises(RuntimeError, match="drained distributed state"):
-        active.fit_gmm_directions()
-    with pytest.raises(RuntimeError, match="drained distributed state"):
-        active.iso_directions()
-    with pytest.raises(RuntimeError, match="drained distributed state"):
-        active.gmm_directions()
-
-
+@pytest.mark.requirement("REQ-004", "REQ-041", "REQ-223")
 @pytest.mark.parametrize("zero_log_likelihood", [-jnp.inf, jnp.nan])
 def test_distributed_initialisation_dispatches_every_likelihood(zero_log_likelihood):
     model = Model(half_prior_model)
@@ -276,6 +253,72 @@ def test_distributed_initialisation_dispatches_every_likelihood(zero_log_likelih
         np.testing.assert_array_equal(actual[:16], expected)
 
 
+@pytest.mark.requirement("REQ-032", "REQ-041", "REQ-048", "REQ-223")
+def test_many_roots_fit_routing_headers_and_reassemble_replayed_groups():
+    width = 3000
+    start = 2**40
+    points = np.arange(width) / width
+    groups = []
+    acknowledgements = []
+
+    class Client:
+        def evaluate_many(self, session_id, tasks):
+            ids = [task_id for task_id, _ in tasks]
+            tags = [EVALUATE] * len(ids)
+            decode_header(encode_header(
+                TASK, session_id=session_id, task_ids=ids, batch_groups=tags, operations=tags,
+            ))
+            groups.append([
+                (task_id, LikelihoodEvaluation(-request.U_samples))
+                for task_id, request in tasks
+            ])
+
+        def receive_group(self, session_id, timeout_s):
+            # The last group arrives first and its first result is replayed.
+            if not acknowledgements:
+                assert sum(map(len, groups)) == width
+                return [groups[-1][0]]
+            return groups.pop()
+
+        def acknowledge(self, session_id, task_id):
+            acknowledgements.append(task_id)
+
+    runner = DistributedNestedSampler(model=make_toy_model(), coordinator_port=5555)
+    values, next_id = runner._evaluate_likelihoods(Client(), "roots", points, start)
+    np.testing.assert_array_equal(values, -points)
+    assert next_id == start + width
+    assert len(acknowledgements) == width + 1
+    assert not groups
+
+
+@pytest.mark.requirement("REQ-032", "REQ-039", "REQ-048", "REQ-226")
+def test_wide_pending_replay_preserves_ids_and_fits_routing_headers():
+    submitted = []
+
+    class Client:
+        def submit_many(self, session_id, tasks):
+            ids = [task_id for task_id, _ in tasks]
+            decode_header(encode_header(
+                TASK, session_id=session_id, task_ids=ids, batch_groups=["a" * 64] * len(ids),
+                operations=[SAMPLE] * len(ids),
+            ))
+            submitted.extend(tasks)
+
+    work = jax.tree.map(lambda x: x[:1], _work())
+    request = ConstrainedSampleRequest(
+        keys=jax.random.split(jax.random.PRNGKey(2), 1),
+        valid=work.valid, from_root=jnp.zeros_like(work.valid),
+        log_L_constraints=work.log_L_constraint,
+        seed_points=SeedPoint(jnp.asarray([0.3]), jnp.asarray([1.0])),
+    )
+    task = PendingTask(0, jnp.asarray(0), jnp.asarray(2.0), work, request)
+    pending = tuple(dataclasses.replace(task, task_id=2**61 + i) for i in range(2049))
+    _submit_pending(Client(), "replay", pending)
+    assert [i for i, _ in submitted] == [task.task_id for task in pending]
+    assert all(value is request for _, value in submitted)
+
+
+@pytest.mark.requirement("REQ-041", "REQ-049", "REQ-059", "REQ-163")
 def test_distributed_completion_order_preserves_scientific_state():
     """Worker latency cannot choose a different committed race."""
     model = make_toy_model()
@@ -299,7 +342,7 @@ def test_distributed_completion_order_preserves_scientific_state():
 
         def capacity(self, session_id, timeout_s):
             del session_id, timeout_s
-            return 2
+            return 8 if self.reverse else 1
 
         def submit_many(self, session_id, tasks):
             del session_id
@@ -311,11 +354,14 @@ def test_distributed_completion_order_preserves_scientific_state():
 
         def receive_group(self, session_id, timeout_s):
             del session_id, timeout_s
-            # Each result models one scalar worker completion group. Selecting
-            # opposite task-ID extremes creates the same work with different
-            # observable arrival latency.
-            select = max if self.reverse else min
-            result_idx = select(
+            # One topology returns scalar results. The other delivers
+            # all available tasks in a single out-of-order packet.
+            if self.reverse:
+                group = tuple(reversed(self.results))
+                self.results.clear()
+                self.completion_order.extend(task for task, _ in group)
+                return group
+            result_idx = min(
                 range(len(self.results)),
                 key=lambda idx: self.results[idx][0],
             )
@@ -389,6 +435,7 @@ def test_distributed_completion_order_preserves_scientific_state():
         np.testing.assert_array_equal(reversed_leaf, fifo_leaf)
 
 
+@pytest.mark.requirement("REQ-052", "REQ-225")
 def test_worker_starvation_waits_until_results_or_capacity_recover():
     class ResultClient:
         def __init__(self):
@@ -452,8 +499,8 @@ def _batch() -> ConstrainedSampleBatch:
             valid_mask=jnp.zeros((3,), dtype=bool),
             log_L=jnp.zeros((3, 0)),
         ),
-        num_directions=jnp.zeros((3,), dtype=jnp.int32),
-        num_isotropic=jnp.zeros((3,), dtype=jnp.int32),
+
+
     )
 
 
@@ -472,6 +519,7 @@ def _reservation_reference(capacity, parent_indices, valid, sign):
     return parent_delta, root_delta, num_reserved
 
 
+@pytest.mark.requirement("REQ-044", "REQ-045", "REQ-070")
 def test_reservations_match_linear_python_reference():
     work = CoreWorkBatch(
         valid=jnp.asarray([True, False, True, True, False]),
@@ -500,12 +548,12 @@ def test_reservations_match_linear_python_reference():
     assert int(removed.num_reserved) == 0
 
 
+@pytest.mark.requirement("REQ-044", "REQ-045", "REQ-227")
 def test_reservations_are_planning_data_until_once_only_acceptance():
     model = make_toy_model()
     state = NestedSampler(
         model=model,
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=6,
         initial_capacity=6,
     ).initialise(jax.random.PRNGKey(1))
@@ -550,11 +598,11 @@ def test_reservations_are_planning_data_until_once_only_acceptance():
     )
 
 
+@pytest.mark.requirement("REQ-036", "REQ-046")
 def test_distributed_continuation_returns_to_heap_not_dispatch_window():
     state = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=6,
         initial_capacity=6,
     ).initialise(jax.random.PRNGKey(33))
@@ -585,8 +633,8 @@ def test_distributed_continuation_returns_to_heap_not_dispatch_window():
             valid_mask=jnp.zeros((1,), dtype=bool),
             log_L=jnp.zeros((1, 0)),
         ),
-        num_directions=jnp.zeros((1,), dtype=jnp.int32),
-        num_isotropic=jnp.zeros((1,), dtype=jnp.int32),
+
+
     )
     accepted = _accept_task(
         state,
@@ -605,6 +653,7 @@ def test_distributed_continuation_returns_to_heap_not_dispatch_window():
     assert not bool(jnp.any(schedule.valid))
 
 
+@pytest.mark.requirement("REQ-004", "REQ-044", "REQ-048", "REQ-058", "REQ-091", "REQ-226")
 def test_distributed_checkpoint_preserves_unreturned_task_and_keys():
     state = make_state(
         root_out_degree=2,
@@ -622,7 +671,6 @@ def test_distributed_checkpoint_preserves_unreturned_task_and_keys():
             U0=jnp.asarray([0.3, 0.7, 0.3]),
             log_L0=jnp.asarray([0.0, 1.0, 0.0]),
         ),
-        sampler_data=None,
     )
     reservations = _change_reservations(
         ReservationState.empty(6),
@@ -662,6 +710,7 @@ def test_distributed_checkpoint_preserves_unreturned_task_and_keys():
         raise AssertionError("Pending work was exposed as a complete result.")
 
 
+@pytest.mark.requirement("REQ-047", "REQ-081", "REQ-091")
 def test_growth_preserves_pending_payload_and_logical_depth():
     model = make_toy_model()
     runner = DistributedNestedSampler(
@@ -688,7 +737,6 @@ def test_growth_preserves_pending_payload_and_logical_depth():
             U0=state.samples.U_samples[1:2],
             log_L0=state.samples.log_likelihoods[1:2],
         ),
-        sampler_data=None,
     )
     checkpoint = DistributedState(
         state=state,
@@ -720,6 +768,7 @@ def test_growth_preserves_pending_payload_and_logical_depth():
     )
 
 
+@pytest.mark.requirement("REQ-058", "REQ-091", "REQ-226")
 def test_submit_failure_exposes_newest_resumable_checkpoint():
     class Client:
         def submit_many(self, session_id, tasks):
@@ -777,6 +826,7 @@ def test_submit_failure_exposes_newest_resumable_checkpoint():
     assert int(unavailable.state.num_samples) == int(checkpoint.state.num_samples)
 
 
+@pytest.mark.requirement("REQ-037", "REQ-047", "REQ-220")
 def test_worker_slots_are_not_refilled_after_sample_budget_terminates():
     class Client:
         def __init__(self):
@@ -811,6 +861,7 @@ def test_worker_slots_are_not_refilled_after_sample_budget_terminates():
     assert int(returned.reservations.num_reserved) == 0
 
 
+@pytest.mark.requirement("REQ-026", "REQ-036", "REQ-044", "REQ-046", "REQ-163")
 def test_distributed_dispatch_queues_scalar_threads_without_shell_barrier():
     class Client:
         def __init__(self):
@@ -850,7 +901,8 @@ def test_distributed_dispatch_queues_scalar_threads_without_shell_barrier():
     )
 
 
-def test_distributed_planning_width_tracks_worker_capacity():
+@pytest.mark.requirement("REQ-036", "REQ-037", "REQ-148")
+def test_small_reservation_window_does_not_expand_to_allocation_gap():
     """A large compressed allocation gap must not manufacture seed lanes."""
     class Client:
         def submit_many(self, session_id, tasks):
@@ -877,6 +929,7 @@ def test_distributed_planning_width_tracks_worker_capacity():
     assert queued.state.scheduler_data.valid.shape[0] == 1
 
 
+@pytest.mark.requirement("REQ-097")
 def test_distributed_seed_refresh_waits_for_no_pending_tasks():
     state = make_state(
         root_out_degree=2,
@@ -925,6 +978,7 @@ def test_distributed_seed_refresh_waits_for_no_pending_tasks():
     assert not bool(pending.schedule_drained)
 
 
+@pytest.mark.requirement("REQ-047", "REQ-098")
 def test_distributed_start_seed_storage_grows_without_losing_reservations():
     """The asynchronous boundary doubles exact same-contour coordination."""
     state = make_state(
@@ -1003,6 +1057,7 @@ def test_distributed_start_seed_storage_grows_without_losing_reservations():
         ))
 
 
+@pytest.mark.requirement("REQ-066")
 def test_distributed_dispatch_starts_evidence_utility_schedule():
     """Distributed dispatch must preserve the local utility target exactly."""
     class Client:
@@ -1051,6 +1106,7 @@ def test_distributed_dispatch_starts_evidence_utility_schedule():
     )
 
 
+@pytest.mark.requirement("REQ-045", "REQ-098", "REQ-210")
 def test_distributed_refill_reserves_pending_same_contour_seed():
     class Client:
         def submit_many(self, session_id, tasks):
@@ -1141,6 +1197,7 @@ def test_distributed_refill_reserves_pending_same_contour_seed():
     assert int(first_work.seed_idx[0]) != int(second_work.seed_idx[0])
 
 
+@pytest.mark.requirement("REQ-046", "REQ-098", "REQ-210")
 def test_distributed_refills_reserve_starts_beyond_worker_capacity():
     """Worker width two must spread six real-contour starts without replacement."""
     class Client:
@@ -1220,6 +1277,9 @@ def test_distributed_refills_reserve_starts_beyond_worker_capacity():
     assert set(selected) == set(range(1, 7))
 
 
+@pytest.mark.requirement(
+    "REQ-033", "REQ-040", "REQ-042", "REQ-064", "REQ-106", "REQ-161", "REQ-163",
+)
 def test_worker_request_uses_scalar_and_vmap_paths_above_strict_contour():
     model = make_toy_model()
     sampler = UniDimSliceSampler(num_slices=2)
@@ -1236,7 +1296,6 @@ def test_worker_request_uses_scalar_and_vmap_paths_above_strict_contour():
                 U0=seed_u[:width],
                 log_L0=seed_log_likelihood[:width],
             ),
-            sampler_data=None,
         )
         return jax.jit(
             lambda value: sample_request(sampler, value, model=model)
@@ -1248,3 +1307,43 @@ def test_worker_request_uses_scalar_and_vmap_paths_above_strict_contour():
     assert vmapped.log_likelihoods.shape == (2,)
     assert np.all(np.asarray(scalar.log_likelihoods) > -1.0)
     assert np.all(np.asarray(vmapped.log_likelihoods) > -1.0)
+
+
+@pytest.mark.requirement("REQ-033", "REQ-040", "REQ-041", "REQ-165")
+def test_scalar_worker_selects_only_one_model_branch_per_evaluation():
+    observed = []
+
+    class BranchModel:
+        def sample_U(self, key, args=(), params=None):
+            return jax.random.uniform(key)
+
+        def log_likelihood(self, u, args=(), params=None):
+            def left(x):
+                jax.debug.callback(lambda _: observed.append("left"), x)
+                return x
+
+            def right(x):
+                jax.debug.callback(lambda _: observed.append("right"), x)
+                return 1.0 - x
+
+            return jax.lax.cond(u < 0.5, left, right, u)
+
+    model = BranchModel()
+    root = jax.jit(lambda u: evaluate_request(
+        model, LikelihoodRequest(u), valid=jnp.array([True, False, False]),
+        likelihood_batch_size=1,
+    ))(jnp.array([0.1, 0.75, 0.8]))
+    jax.block_until_ready(root)
+    jax.effects_barrier()
+    assert observed == ["left"]
+    observed.clear()
+    request = ConstrainedSampleRequest(
+        keys=jax.random.split(jax.random.PRNGKey(329), 1),
+        valid=jnp.array([True]), from_root=jnp.array([False]),
+        log_L_constraints=jnp.array([0.45]),
+        seed_points=SeedPoint(U0=jnp.array([0.5]), log_L0=jnp.array([0.5])),
+    )
+    result = jax.jit(lambda r: sample_request(UniDimSliceSampler(3), r, model=model))(request)
+    jax.block_until_ready(result)
+    jax.effects_barrier()
+    assert len(observed) == int(result.num_likelihood_evaluations[0])

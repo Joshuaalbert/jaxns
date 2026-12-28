@@ -8,7 +8,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
 import jax
@@ -16,6 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 from jaxctx import CtxParams
 
+from jaxns.algorithm.allocation import AllocationChoice
 from jaxns.algorithm.depth import (
     MAX_SAMPLES_REACHED,
     CoreWorkBatch,
@@ -26,6 +27,7 @@ from jaxns.algorithm.depth import (
     _insert_thread_head,
     _plan_scheduled_work_batch,
     _publish_seed_source,
+    _refresh_directions,
     _refresh_likelihood_order,
     _release_thread_heads,
     _resize_depth_state,
@@ -55,12 +57,12 @@ from jaxns.run_config import (
     resolve_run_config,
 )
 from jaxns.run_control import DeferredSIGINT
+from jaxns.runtime.protocol import ROOTS_PER_MESSAGE, SAMPLES_PER_MESSAGE
 from jaxns.runtime.session import WorkerSession
 from jaxns.samples import SeedPoint
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
-    LikelihoodEvaluation,
     LikelihoodRequest,
 )
 from jaxns.state import State
@@ -161,6 +163,19 @@ class PendingTask(PureDataclassPytree):
 PendingTask.register_pytree()
 
 
+def _submit_pending(
+        client: SupervisorClient,
+        session_id: str,
+        tasks: tuple[PendingTask, ...],
+) -> None:
+    """Send all reservations in order, including when replaying a checkpoint."""
+    # Keep each routing header bounded independently of pool width. A failed
+    # send is retryable because the checkpoint already owns all outstanding IDs.
+    for start in range(0, len(tasks), SAMPLES_PER_MESSAGE):
+        group = tasks[start:start + SAMPLES_PER_MESSAGE]
+        client.submit_many(session_id, tuple((task.task_id, task.request) for task in group))
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class DistributedState(PureDataclassPytree):
     """Serializable scientific state plus asynchronous runtime continuation."""
@@ -235,50 +250,6 @@ class DistributedState(PureDataclassPytree):
     def to_result(self) -> NestedSamplerResults:
         """Return the ordinary user-facing result from committed samples."""
         return self.to_state().to_result()
-
-    def fit_gmm_directions(
-            self,
-            *,
-            num_components: int | None = None,
-            num_iterations: int = 10,
-            iso_prob: float = 1e-2,
-            regularisation: float = 1e-6,
-    ) -> DistributedState:
-        """Fit directions from committed classics on a drained checkpoint."""
-        self._ensure_direction_boundary()
-        return dataclasses.replace(
-            self,
-            state=self.state.fit_gmm_directions(
-                num_components=num_components,
-                num_iterations=num_iterations,
-                iso_prob=iso_prob,
-                regularisation=regularisation,
-            ),
-        )
-
-    def iso_directions(self) -> DistributedState:
-        """Force exact isotropic directions on a drained checkpoint."""
-        self._ensure_direction_boundary()
-        return dataclasses.replace(self, state=self.state.iso_directions())
-
-    def gmm_directions(self) -> DistributedState:
-        """Re-enable retained GMM directions on a drained checkpoint."""
-        self._ensure_direction_boundary()
-        return dataclasses.replace(self, state=self.state.gmm_directions())
-
-    def _ensure_direction_boundary(self) -> None:
-        """Reject direction-law changes while dispatched work is in flight."""
-        if (
-            self.pending
-            or int(self.reservations.num_reserved) != 0
-            or self.depth_active
-            or self.state.scheduler_data is not None
-        ):
-            raise RuntimeError(
-                "Direction fitting and toggling require a drained distributed "
-                "state."
-            )
-
 
 DistributedState.register_pytree()
 
@@ -428,6 +399,7 @@ def _prepare_task(
         reserved_valid,
     )
 
+    state = _refresh_directions(state, schedule, work, sampler, sample_key)
     seed_points = SeedPoint(
         U0=jax.tree.map(
             lambda values: values[work.seed_idx],
@@ -438,11 +410,12 @@ def _prepare_task(
         ),
     )
     request = ConstrainedSampleRequest(
+        directions=state.direction_context(sampler),
+        seed_ids=work.seed_idx,
         keys=jax.random.split(sample_key, dispatch_width),
         valid=work.valid,
         log_L_constraints=work.log_L_constraint,
         seed_points=seed_points,
-        sampler_data=state.sampler_data,
         from_root=work.parent_idx < 0,
     )
     has_work = work.num_valid > 0
@@ -660,13 +633,14 @@ class DistributedNestedSampler:
 
     Distributed allocation has no shell width. One pending task represents one
     logical lineage thread, and idle pool lanes are continuously filled from
-    currently known allocation gaps. A worker's ``batch_size`` is a private
-    device-execution choice used to combine compatible tasks and batch their
-    ready likelihood proposals while each constrained chain continues
-    independently.
+    currently known allocation gaps. Each worker sets ``batch_size`` for
+    resident chains and ``likelihood_batch_size`` for simultaneous model
+    calls. Finished chains return early and commit in task order.
 
     Args:
         model: Scientific prior and scalar log-likelihood model.
+        sampler: Defaults to ``ReflectionSampler()``, which uses JAX gradients.
+            Pass ``UniDimSliceSampler(num_slices=...)`` for gradient-free sampling.
         coordinator_port: TCP port identifying the already started local
             coordinator. The scientific connection itself stays on same-user
             IPC derived from this port.
@@ -706,11 +680,7 @@ class DistributedNestedSampler:
             sampler: AbstractSampler | None = None,
             depth_condition: DepthCondition | None = None,
             collect_phantom_samples: bool = False,
-            allocation_target: Literal[
-                "uniform",
-                "evidence_improving",
-                "posterior_improving",
-            ] = "uniform",
+            allocation_target: AllocationChoice = "uniform",
             delta_K: int | None = None,
             initial_capacity: int | None = None,
             unlimited_samples: bool = False,
@@ -863,6 +833,8 @@ class DistributedNestedSampler:
         )
         state = dataclasses.replace(
             state,
+            covariance_data=config.sampler.initialise_covariance(config.dimension),
+            reflection_tuning=config.sampler.initialise_reflection(config.dimension),
             random_key=run_key,
             goal_key=run_key,
             depth_reached=jnp.asarray(True, mp_policy.bool_dtype),
@@ -891,35 +863,41 @@ class DistributedNestedSampler:
         """Evaluate one finite prior batch entirely in worker processes."""
         host_samples = jax.device_get(U_samples)
         width = jax.tree.leaves(host_samples)[0].shape[0]
-        tasks = tuple(
-            (
-                next_task_id + row,
-                LikelihoodRequest(U_samples=jax.tree.map(
-                    lambda values, row=row: values[row:row + 1],
-                    host_samples,
-                )),
+        # Bound each header and queue every group before waiting for results.
+        for start in range(0, width, ROOTS_PER_MESSAGE):
+            tasks = tuple(
+                (
+                    next_task_id + row,
+                    LikelihoodRequest(U_samples=jax.tree.map(
+                        lambda values, row=row: values[row:row + 1],
+                        host_samples,
+                    )),
+                )
+                for row in range(start, min(width, start + ROOTS_PER_MESSAGE))
             )
-            for row in range(width)
-        )
-        client.evaluate_many(session_id, tasks)
-        task_ids = {task_id for task_id, _ in tasks}
-        evaluations: dict[int, LikelihoodEvaluation] = {}
-        while evaluations.keys() != task_ids:
+            client.evaluate_many(session_id, tasks)
+
+        # Results already reside on the host. Use one contiguous transfer
+        # instead of dispatching a device concatenation over thousands of leaves.
+        values = np.empty(width, dtype=mp_policy.measure_dtype)
+        received = np.zeros(width, dtype=bool)
+        remaining = width
+        while remaining:
             for task_id, result in self._receive_group_waiting_for_workers(
                     client,
                     session_id,
             ):
-                if task_id not in task_ids:
+                row = task_id - next_task_id
+                if not 0 <= row < width:
                     raise RuntimeError(
                         f"Received unexpected initialization task {task_id}."
                     )
-                evaluations[task_id] = result
+                if not received[row]:
+                    values[row] = result.log_likelihoods[0]
+                    received[row] = True
+                    remaining -= 1
                 client.acknowledge(session_id, task_id)
-        ordered = tuple(
-            evaluations[task_id].log_likelihoods
-            for task_id, _ in tasks
-        )
-        return jnp.concatenate(ordered), next_task_id + width
+        return jnp.asarray(values), next_task_id + width
 
     def _receive_group_waiting_for_workers(
             self,
@@ -1264,6 +1242,9 @@ class DistributedNestedSampler:
             distributed.state.args,
             distributed.state.params,
         )
+        configured = distributed.state.with_sampler_geometry(config.sampler, config.dimension)
+        if configured is not distributed.state:
+            distributed = dataclasses.replace(distributed, state=configured)
         saved_phantoms = distributed.state.samples.phantom_samples.log_L.shape[1]
         if saved_phantoms != config.num_phantom_samples:
             raise ValueError(
@@ -1287,14 +1268,7 @@ class DistributedNestedSampler:
                     )
                 if not capacities:
                     raise RuntimeError("The supervisor has no ready workers.")
-                if distributed.pending:
-                    client.submit_many(
-                        distributed.session_id,
-                        tuple(
-                            (pending.task_id, pending.request)
-                            for pending in distributed.pending
-                        ),
-                    )
+                _submit_pending(client, distributed.session_id, distributed.pending)
                 completed = self._run_connected(
                     client,
                     distributed,
@@ -1339,11 +1313,7 @@ class DistributedNestedSampler:
             *,
             config: ResolvedRunConfig,
     ) -> DistributedState:
-        completed_tasks: dict[
-            int,
-            tuple[ConstrainedSampleBatch, int],
-        ] = {}
-        next_completion_group = 0
+        completed_tasks: dict[int, ConstrainedSampleBatch] = {}
         started_s = time.monotonic() if self.verbose else 0.0
         iteration_started_s = started_s
         previous_count = int(distributed.state.num_samples) if self.verbose else 0
@@ -1379,7 +1349,6 @@ class DistributedNestedSampler:
                         goal_key=goal_key,
                     )
 
-                distributed = self._grow_if_needed(distributed, config)
                 distributed = self._dispatch_threads(
                     client,
                     distributed,
@@ -1387,87 +1356,52 @@ class DistributedNestedSampler:
                     config=config,
                 )
                 if distributed.pending:
-                    # Sampling completion is asynchronous, but scientific commits
-                    # follow task identity. Runtime latency (including the extra
-                    # bytes produced by phantom collection) must not choose a
-                    # different race tree for the same assigned random stream.
-                    pending = min(
-                        distributed.pending,
-                        key=lambda task: task.task_id,
-                    )
-                    while pending.task_id not in completed_tasks:
+                    # Fill the transport queue ahead of device demand. Commit a
+                    # deterministic prefix, never a network packet. Workers can
+                    # refill from the other reservations while this prefix runs.
+                    count = max(1, config.planning_width // 4)
+                    prefix = distributed.pending[:count]
+                    outstanding = {task.task_id for task in distributed.pending}
+                    waiting = {task.task_id for task in prefix} - completed_tasks.keys()
+                    while waiting:
                         try:
-                            completed_group = self._receive_group_waiting_for_workers(
-                                client,
-                                distributed.session_id,
+                            group = self._receive_group_waiting_for_workers(
+                                client, distributed.session_id,
                             )
                         except Exception as exc:
                             raise DistributedRunError(
                                 f"Waiting for distributed task failed: {exc}",
                                 distributed,
                             ) from exc
-                        completion_group = next_completion_group
-                        next_completion_group += 1
-                        for task_id, batch in completed_group:
-                            if not any(
-                                task.task_id == task_id
-                                for task in distributed.pending
-                            ):
-                                # A replay for an already committed task is safe to
-                                # release because its state mutation already happened.
-                                client.acknowledge(
-                                    distributed.session_id,
-                                    task_id,
-                                )
+                        for task_id, batch in group:
+                            if task_id not in outstanding:
+                                client.acknowledge(distributed.session_id, task_id)
                                 continue
-                            completed_tasks[task_id] = (
-                                batch,
-                                completion_group,
-                            )
+                            completed_tasks[task_id] = batch
+                            waiting.discard(task_id)
 
-                    # Results from one worker vmap arrive atomically. Commit only
-                    # the contiguous IDs in that assignment before refill. A
-                    # faster sibling worker may already have returned later IDs,
-                    # but network timing must not merge two scientific boundaries.
-                    commit_group = completed_tasks[pending.task_id][1]
-                    while distributed.pending:
-                        pending = min(
-                            distributed.pending,
-                            key=lambda task: task.task_id,
-                        )
-                        if pending.task_id not in completed_tasks:
-                            break
-                        batch, completion_group = completed_tasks[pending.task_id]
-                        if completion_group != commit_group:
-                            break
-                        completed_tasks.pop(pending.task_id)
+                    # Publish the entire prefix before acknowledging it. An
+                    # interrupt during validation can replay all reservations.
+                    state, reservations = distributed.state, distributed.reservations
+                    for pending in prefix:
                         accepted = _accept_task(
-                            distributed.state,
-                            distributed.reservations,
-                            pending.thread_id,
-                            pending.terminal_log_L,
-                            pending.work,
-                            batch,
+                            state, reservations, pending.thread_id,
+                            pending.terminal_log_L, pending.work,
+                            completed_tasks[pending.task_id],
                         )
                         if not bool(accepted.accepted):
                             raise DistributedRunError(
                                 f"Worker task {pending.task_id} violated its strict contour.",
                                 distributed,
                             )
-                        client.acknowledge(
-                            distributed.session_id,
-                            pending.task_id,
-                        )
-                        distributed = dataclasses.replace(
-                            distributed,
-                            state=accepted.state,
-                            reservations=accepted.reservations,
-                            pending=tuple(
-                                task
-                                for task in distributed.pending
-                                if task.task_id != pending.task_id
-                            ),
-                        )
+                        state, reservations = accepted.state, accepted.reservations
+                    distributed = dataclasses.replace(
+                        distributed, state=state, reservations=reservations,
+                        pending=distributed.pending[len(prefix):],
+                    )
+                    for pending in prefix:
+                        completed_tasks.pop(pending.task_id)
+                        client.acknowledge(distributed.session_id, pending.task_id)
                     continue
 
                 status = self._status(distributed, config)
@@ -1646,35 +1580,39 @@ class DistributedNestedSampler:
             *,
             config: ResolvedRunConfig,
     ) -> DistributedState:
-        # Fill every currently measured worker lane without imposing a
-        # completion barrier. Worker capacity chooses only the number of
-        # in-flight head slots; it cannot change the frozen gap or terminals.
-        if lane_capacity is None:
+        # Observe liveness only when the queue empties. Pool size and the
+        # number of results in a packet must never select seeds or task keys.
+        planning_width = config.planning_width if lane_capacity is None else lane_capacity
+        status = self._status(distributed, config)
+        # A drained schedule can publish, stop or checkpoint without a
+        # worker, even if the last device disconnected after its reply.
+        if (lane_capacity is None and not distributed.pending
+                and (distributed.state.scheduler_data is None or bool(status.has_work))):
             try:
-                capacity = client.capacity(
-                    distributed.session_id,
-                    timeout_s=self.receive_timeout_s,
-                )
+                self._wait_for_worker_capacity(client, distributed.session_id)
             except Exception as exc:
                 raise DistributedRunError(
                     f"Observing distributed capacity failed: {exc}",
                     distributed,
                 ) from exc
-        else:
-            capacity = lane_capacity
-        # The frozen gap is stored as compressed thread runs, so its magnitude
-        # does not determine how many heads must exist simultaneously. Size
-        # this transient window only for executable worker lanes. Coupling it
-        # to delta_K would make a one-lane utility run trace delta_K seed lanes
-        # and turn seed exclusion into quadratic work with no extra overlap.
-        planning_width = max(1, capacity)
+        capacity = planning_width
+        if bool(status.needs_thread_growth):
+            distributed = self._grow_thread_storage(distributed)
+            status = None
+        elif bool(status.needs_seed_growth):
+            distributed = self._grow_seed_storage(distributed)
+            status = None
+        elif bool(status.needs_growth):
+            distributed = self._grow(distributed, config)
+            status = None
         schedule = distributed.state.scheduler_data
         if schedule is None:
+            status = None
             state = _start_schedule_round(
                 distributed.state,
                 depth_cond,
                 replacement_width=planning_width,
-                allocation_target=self.allocation_target,
+                allocation_target=config.allocation_target,
                 root_degree=int(config.root_allocation_degree),
                 delta_K=int(config.delta_K),
             )
@@ -1684,6 +1622,7 @@ class DistributedNestedSampler:
                 depth_active=True,
             )
         elif planning_width > schedule.valid.shape[0]:
+            status = None
             reservoir_size = max(
                 planning_width,
                 schedule.seed_reservoir_idx.shape[0],
@@ -1705,14 +1644,21 @@ class DistributedNestedSampler:
         planning_width = distributed.state.scheduler_data.valid.shape[0]
         pending_limit = min(capacity, planning_width)
         free = max(0, pending_limit - len(distributed.pending))
-        while free > 0 and bool(self._status(distributed, config).has_work):
+        while free > 0:
+            # Most refills follow one commit with unchanged storage. Reuse
+            # the growth check only until the next schedule mutation.
+            if status is None:
+                status = self._status(distributed, config)
+            if not bool(status.has_work):
+                break
+            status = None
             # Pending worker requests and newly filled heads are one logical
             # concurrent batch. Carry their exact seed reservations into the
             # next refill so equal-contour work remains without replacement.
             host_seed_idx = np.full(
                 (planning_width,),
                 -1,
-                dtype=np.int32,
+                dtype=mp_policy.index_dtype,
             )
             host_log_L_constraint = np.full(
                 (planning_width,),
@@ -1728,34 +1674,21 @@ class DistributedNestedSampler:
                     task.work.log_L_constraint
                 )[0]
                 host_valid[pending_idx] = True
-            reserved_seed_idx = jnp.asarray(
-                host_seed_idx,
-                dtype=mp_policy.index_dtype,
-            )  # [S]
-            reserved_log_L_constraint = jnp.asarray(
-                host_log_L_constraint,
-                dtype=mp_policy.measure_dtype,
-            )  # [S]
-            reserved_valid = jnp.asarray(
-                host_valid,
-                dtype=mp_policy.bool_dtype,
-            )  # [S]
+            # Pass host arrays straight to the compiled program. Eager JAX
+            # conversions here would stage four separate device transfers.
             prepared = _prepare_task(
                 distributed.state,
                 distributed.reservations,
                 config.sampler,
-                reserved_seed_idx,
-                reserved_log_L_constraint,
-                reserved_valid,
+                host_seed_idx,
+                host_log_L_constraint,
+                host_valid,
                 # This is a seed-stratification window, not an execution
                 # batch. Every valid lane becomes its own transport task.
                 dispatch_width=planning_width,
-                max_threads=jnp.asarray(free, mp_policy.index_dtype),
+                max_threads=np.asarray(free, mp_policy.index_dtype),
                 max_samples=config.max_samples,
             )
-            if not bool(prepared.has_work):
-                break
-            num_tasks = int(prepared.work.num_valid)
             # One transfer per planning window avoids a device synchronization
             # for every scalar task when pickle asks each JAX leaf for bytes.
             (
@@ -1771,6 +1704,9 @@ class DistributedNestedSampler:
                     prepared.terminal_log_L,
                 )
             )
+            num_tasks = int(np.count_nonzero(host_work.valid))
+            if not num_tasks:
+                break
             tasks = tuple(
                 PendingTask(
                     task_id=distributed.next_task_id + lane,
@@ -1799,8 +1735,9 @@ class DistributedNestedSampler:
                                 host_request.seed_points.log_L0[lane:lane + 1]
                             ),
                         ),
-                        sampler_data=host_request.sampler_data,
                         from_root=host_request.from_root[lane:lane + 1],
+                        directions=host_request.directions,
+                        seed_ids=host_request.seed_ids[lane:lane + 1],
                     ),
                 )
                 for lane in range(num_tasks)
@@ -1815,13 +1752,7 @@ class DistributedNestedSampler:
                 next_task_id=distributed.next_task_id + num_tasks,
             )
             try:
-                client.submit_many(
-                    distributed.session_id,
-                    tuple(
-                        (task.task_id, task.request)
-                        for task in tasks
-                    ),
-                )
+                _submit_pending(client, distributed.session_id, tasks)
             except Exception as exc:
                 raise DistributedRunError(
                     "Submitting distributed tasks failed: "
@@ -1841,20 +1772,6 @@ class DistributedNestedSampler:
             distributed.reservations,
             max_samples=config.max_samples,
         )
-
-    def _grow_if_needed(
-            self,
-            distributed: DistributedState,
-            config: ResolvedRunConfig,
-    ) -> DistributedState:
-        status = self._status(distributed, config)
-        if bool(status.needs_thread_growth):
-            return self._grow_thread_storage(distributed)
-        if bool(status.needs_seed_growth):
-            return self._grow_seed_storage(distributed)
-        if bool(status.needs_growth):
-            return self._grow(distributed, config)
-        return distributed
 
     def _grow(
             self,

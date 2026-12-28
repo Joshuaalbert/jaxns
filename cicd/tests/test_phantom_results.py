@@ -184,6 +184,7 @@ def _make_result_case() -> ResultCase:
     )
 
 
+@pytest.mark.requirement("REQ-149")
 def test_integrate_semi_positive_values_over_posterior():
     """The semi-positive path must average values, not exponentiate them."""
     results = dataclasses.replace(
@@ -355,7 +356,6 @@ def _run_high_phantom_probe():
         collect_phantom_samples=True,
         root_allocation_degree=2,
         max_samples=3,
-        replacement_width=1,
         depth_condition=DepthCondition(),
     )
     return ns.run(jax.random.PRNGKey(11))
@@ -369,12 +369,12 @@ def _run_invalid_cluster_probe():
         collect_phantom_samples=True,
         root_allocation_degree=2,
         max_samples=3,
-        replacement_width=1,
         depth_condition=DepthCondition(),
     )
     return ns.run(jax.random.PRNGKey(23))
 
 
+@pytest.mark.requirement("REQ-115")
 def test_results_expose_public_phantom_conditioning_diagnostics():
     result_case = _make_result_case()
 
@@ -409,6 +409,7 @@ def test_results_expose_public_phantom_conditioning_diagnostics():
     np.testing.assert_allclose(np.asarray(diagnostics.R_g), [0.0, 0.0, 0.0])
 
 
+@pytest.mark.requirement("REQ-115")
 def test_results_sample_evidence_exposes_kish_gate_diagnostics_not_target_rho():
     result_case = _make_result_case()
 
@@ -444,6 +445,7 @@ def test_results_sample_evidence_exposes_kish_gate_diagnostics_not_target_rho():
             assert getattr(evidence_samples, old_name) is None
 
 
+@pytest.mark.requirement("REQ-114", "REQ-115", "REQ-202")
 def test_results_sample_evidence_uses_gamma_conditioning_when_gate_active():
     results = _make_single_block_gamma_public_result()
     num_draws = 4096
@@ -500,6 +502,7 @@ def test_results_sample_evidence_uses_gamma_conditioning_when_gate_active():
     )
 
 
+@pytest.mark.requirement("REQ-117", "REQ-118")
 @pytest.mark.parametrize("batch_size", [1, 4, 10, 64])
 def test_sample_evidence_batches_have_exact_requested_shape(batch_size):
     """Cover single, partial-final, exact, and larger-than-request batches."""
@@ -521,6 +524,7 @@ def test_sample_evidence_batches_have_exact_requested_shape(batch_size):
     assert np.all(np.isfinite(np.asarray(samples.log_Z_samples)))
 
 
+@pytest.mark.requirement("REQ-117", "REQ-119", "REQ-120", "REQ-194")
 def test_sample_evidence_batching_is_reproducible_and_matches_moments():
     """A fixed key is repeatable and batching preserves the sampled law."""
     results = _make_single_block_gamma_public_result()
@@ -576,6 +580,7 @@ def test_sample_evidence_batching_is_reproducible_and_matches_moments():
     )
 
 
+@pytest.mark.requirement("REQ-117", "REQ-118", "REQ-194")
 def test_sample_evidence_one_batch_preserves_fixed_key_draws():
     results = _make_single_block_gamma_public_result()
     key = jax.random.PRNGKey(227)
@@ -603,6 +608,7 @@ def test_sample_evidence_one_batch_preserves_fixed_key_draws():
     )
 
 
+@pytest.mark.requirement("REQ-010", "REQ-195")
 def test_sample_evidence_prefix_matches_physically_sliced_result():
     one_phantom = _make_single_block_gamma_public_result()
     retained = dataclasses.replace(
@@ -666,6 +672,7 @@ def test_sample_evidence_prefix_matches_physically_sliced_result():
         np.testing.assert_array_equal(actual, reference)
 
 
+@pytest.mark.requirement("REQ-010", "REQ-017", "REQ-239")
 @pytest.mark.parametrize("num_phantoms", [0, -1, 4])
 def test_sample_evidence_rejects_invalid_phantom_prefix(num_phantoms):
     one_phantom = _make_single_block_gamma_public_result()
@@ -683,6 +690,7 @@ def test_sample_evidence_rejects_invalid_phantom_prefix(num_phantoms):
         )
 
 
+@pytest.mark.requirement("REQ-010")
 def test_sample_evidence_rejects_prefix_for_classic_conditioning():
     results = _make_single_block_gamma_public_result()
 
@@ -695,6 +703,7 @@ def test_sample_evidence_rejects_prefix_for_classic_conditioning():
         )
 
 
+@pytest.mark.requirement("REQ-008", "REQ-010", "REQ-016", "REQ-114")
 def test_state_sample_evidence_forwards_phantom_prefix():
     state = _run_invalid_cluster_probe()
     results = state.to_result().trim()
@@ -723,6 +732,7 @@ def test_state_sample_evidence_forwards_phantom_prefix():
         np.testing.assert_array_equal(actual, expected)
 
 
+@pytest.mark.requirement("REQ-017", "REQ-117", "REQ-118", "REQ-239")
 @pytest.mark.parametrize("batch_size", [0, -1])
 def test_sample_evidence_rejects_invalid_batch_sizes(batch_size):
     results = _make_single_block_gamma_public_result()
@@ -736,6 +746,7 @@ def test_sample_evidence_rejects_invalid_batch_sizes(batch_size):
         )
 
 
+@pytest.mark.requirement("REQ-114", "REQ-120", "REQ-194")
 def test_batched_summary_preserves_block_models_and_kish_gate():
     plateau = _make_single_block_gamma_public_result()
     active = plateau.sample_evidence(
@@ -779,6 +790,7 @@ def test_batched_summary_preserves_block_models_and_kish_gate():
     )
 
 
+@pytest.mark.requirement("REQ-118", "REQ-120")
 def test_full_diagnostics_support_a_partial_final_batch():
     results = _make_single_block_gamma_public_result()
 
@@ -796,6 +808,7 @@ def test_full_diagnostics_support_a_partial_final_batch():
     assert samples.phantom_add_gt_samples.shape == (10, 1)
 
 
+@pytest.mark.requirement("REQ-008", "REQ-016", "REQ-114")
 def test_results_sample_evidence_matches_explicit_block_state_public_call():
     results = _make_single_block_gamma_public_result()
     block_state = results.block_data.to_block_state()
@@ -831,6 +844,7 @@ def test_results_sample_evidence_matches_explicit_block_state_public_call():
         np.testing.assert_allclose(np.asarray(got), np.asarray(expected))
 
 
+@pytest.mark.requirement("REQ-082", "REQ-228")
 def test_trim_keeps_log_l_blocks_aligned_to_trimmed_sample_size():
     result_case = _make_result_case()
     results = dataclasses.replace(
@@ -866,6 +880,7 @@ def test_trim_keeps_log_l_blocks_aligned_to_trimmed_sample_size():
     )
 
 
+@pytest.mark.requirement("REQ-082")
 @pytest.mark.parametrize("num_phantom", [0, 1])
 def test_plateau_result_with_padded_inf_block_has_finite_h_samples(
         num_phantom,
@@ -884,6 +899,7 @@ def test_plateau_result_with_padded_inf_block_has_finite_h_samples(
     assert np.all(np.isfinite(np.asarray(evidence_samples.H_samples)))
 
 
+@pytest.mark.requirement("REQ-114", "REQ-121")
 def test_result_point_estimates_do_not_have_or_use_phantom_coordinates():
     result_case = _make_result_case()
     results = result_case.results
@@ -917,6 +933,7 @@ def test_result_point_estimates_do_not_have_or_use_phantom_coordinates():
     np.testing.assert_allclose(results.X_map, results.X_samples[map_idx])
 
 
+@pytest.mark.requirement("REQ-149", "REQ-232")
 def test_resample_returns_an_empirical_posterior_with_integration():
     from jaxns.posterior import PosteriorSamples
 
@@ -944,6 +961,7 @@ def test_resample_returns_an_empirical_posterior_with_integration():
         np.testing.assert_allclose(positive, 0.01)
 
 
+@pytest.mark.requirement("REQ-019", "REQ-020", "REQ-149", "REQ-232")
 def test_resampled_posterior_integrates_its_draws_and_round_trips(tmp_path):
     from jaxns.posterior import PosteriorSamples
 
@@ -965,6 +983,7 @@ def test_resampled_posterior_integrates_its_draws_and_round_trips(tmp_path):
     )
 
 
+@pytest.mark.requirement("REQ-114", "REQ-229")
 def test_mc_defaults_to_classic_without_changing_expectation_estimates():
     results = _make_single_block_gamma_public_result()
     key = jax.random.PRNGKey(288)
@@ -981,6 +1000,7 @@ def test_mc_defaults_to_classic_without_changing_expectation_estimates():
         results.sample_evidence(16, key=key, phantom_conditioning="phantom")
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083", "REQ-231", "REQ-239")
 def test_results_sample_evidence_rejects_malformed_arrays_before_jit():
     result_case = _make_result_case()
     results = dataclasses.replace(
@@ -1007,6 +1027,7 @@ def test_results_sample_evidence_rejects_malformed_arrays_before_jit():
         )
 
 
+@pytest.mark.requirement("REQ-017", "REQ-158")
 def test_results_sample_evidence_rejects_strict_contour_equality():
     result_case = _make_result_case()
     results = dataclasses.replace(
@@ -1026,6 +1047,7 @@ def test_results_sample_evidence_rejects_strict_contour_equality():
         )
 
 
+@pytest.mark.requirement("REQ-017", "REQ-158")
 def test_public_sample_evidence_rejects_strict_contour_equality():
     with pytest.raises(ValueError, match="Strict contour.*must be greater"):
         sample_evidence(
@@ -1049,6 +1071,7 @@ def test_public_sample_evidence_rejects_strict_contour_equality():
         )
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083", "REQ-239")
 def test_public_sample_evidence_rejects_stale_block_likelihoods_before_jit():
     block_state = BlockState(
         log_L_blocks=jnp.asarray(
@@ -1096,6 +1119,7 @@ def test_public_sample_evidence_rejects_stale_block_likelihoods_before_jit():
         )
 
 
+@pytest.mark.requirement("REQ-017")
 def test_results_sample_evidence_rejects_stale_block_likelihoods_before_jit():
     result_case = _make_result_case()
     results = dataclasses.replace(
@@ -1130,6 +1154,7 @@ def test_results_sample_evidence_rejects_stale_block_likelihoods_before_jit():
         )
 
 
+@pytest.mark.requirement("REQ-011", "REQ-100")
 def test_results_cluster_block_fields_in_block_data():
     result_fields = {field.name for field in dataclasses.fields(NestedSamplerResults)}
 
@@ -1146,6 +1171,7 @@ def test_results_cluster_block_fields_in_block_data():
         block_data.size = jnp.asarray([1], dtype=mp_policy.count_dtype)
 
 
+@pytest.mark.requirement("REQ-121")
 def test_nested_sampler_keeps_phantom_likelihood_without_coordinates():
     state = _run_high_phantom_probe()
     num_samples = int(state.num_samples)
@@ -1157,6 +1183,7 @@ def test_nested_sampler_keeps_phantom_likelihood_without_coordinates():
     )
 
 
+@pytest.mark.requirement("REQ-121")
 def test_state_to_result_preserves_per_cluster_phantom_validity():
     state = _run_invalid_cluster_probe()
     num_samples = int(state.num_samples)
@@ -1178,6 +1205,7 @@ def test_state_to_result_preserves_per_cluster_phantom_validity():
     assert not np.any(np.asarray(results.valid_phantom, dtype=bool))
 
 
+@pytest.mark.requirement("REQ-121")
 def test_phantom_likelihoods_do_not_drive_supremum_or_map_outputs():
     state = _run_high_phantom_probe()
     num_samples = int(state.num_samples)

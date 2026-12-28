@@ -1,4 +1,4 @@
-"""Reference scalar/vmapped execution for constrained-sampling requests."""
+"""Dispatch prior draws, resumable replacements and scalar reference chains."""
 
 from __future__ import annotations
 
@@ -11,13 +11,16 @@ from jax import numpy as jnp
 from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
 from jaxns.samples import PhantomSamples, SeedPoint
-from jaxns.sampling.prior import sample_prior
+from jaxns.sampling.continuation import run_chains
+from jaxns.sampling.evaluation import evaluate_ready
+from jaxns.sampling.prior import sample_prior_batch
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
     LikelihoodEvaluation,
     LikelihoodRequest,
 )
+from jaxns.sampling.reflection import ReflectionStats
 
 if TYPE_CHECKING:
     from jaxns.constrained_sampler import AbstractSampler
@@ -29,6 +32,8 @@ def evaluate_request(
         *,
         args=(),
         params=None,
+        likelihood_batch_size: int | None = None,
+        valid: jax.Array | None = None,
 ) -> LikelihoodEvaluation:
     """Evaluate likelihoods without involving constrained-chain state."""
 
@@ -39,14 +44,11 @@ def evaluate_request(
             params=params,
         ).astype(mp_policy.measure_dtype)
 
-    batch_size = jax.tree.leaves(request.U_samples)[0].shape[0]
-    if batch_size == 1:
-        log_likelihoods = evaluate_one(
-            jax.tree.map(lambda values: values[0], request.U_samples)
-        )[None]
-    else:
-        log_likelihoods = jax.vmap(evaluate_one)(request.U_samples)
-    return LikelihoodEvaluation(log_likelihoods=log_likelihoods)
+    width = jax.tree.leaves(request.U_samples)[0].shape[0]
+    return LikelihoodEvaluation(log_likelihoods=evaluate_ready(
+        evaluate_one, request.U_samples, jnp.ones(width, bool) if valid is None else valid,
+        jnp.zeros(width, mp_policy.measure_dtype), likelihood_batch_size,
+    ))
 
 
 def sample_complete_chains(
@@ -65,16 +67,17 @@ def sample_complete_chains(
     nested JIT would instead try to interpret them as dynamic arrays.
     """
 
-    def sample_one(sample_key, constraint, seed_u, seed_log_likelihood):
+    def sample_one(sample_key, constraint, seed_u, seed_log_likelihood, seed_id):
         seed = SeedPoint(U0=seed_u, log_L0=seed_log_likelihood)
-        return sampler.get_sample_with_diagnostics(
+        return sampler._sample_chain(
             sample_key,
             constraint,
             seed,
+            request.directions,
+            seed_id,
             model=model,
             args=args,
             params=params,
-            sampler_data=request.sampler_data,
         )
 
     batch_size = request.log_L_constraints.shape[0]
@@ -84,6 +87,7 @@ def sample_complete_chains(
             request.log_L_constraints[0],
             jax.tree.map(lambda values: values[0], request.seed_points.U0),
             request.seed_points.log_L0[0],
+            request.seed_id_array()[0],
         )
         sampled = jax.tree.map(lambda value: value[None], sampled)
     else:
@@ -92,22 +96,15 @@ def sample_complete_chains(
             request.log_L_constraints,
             request.seed_points.U0,
             request.seed_points.log_L0,
+            request.seed_id_array(),
         )
-    (
-        U_samples,
-        log_likelihoods,
-        num_evals,
-        phantom_samples,
-        num_directions,
-        num_isotropic,
-    ) = sampled
+    (U_samples, log_likelihoods, num_evals, phantom_samples), stats = sampled
     return ConstrainedSampleBatch(
         U_samples=U_samples,
         log_likelihoods=log_likelihoods,
         num_likelihood_evaluations=num_evals,
         phantom_samples=phantom_samples,
-        num_directions=num_directions,
-        num_isotropic=num_isotropic,
+        reflection_stats=stats,
     )
 
 
@@ -118,6 +115,7 @@ def sample_request(
         model: Model,
         args=(),
         params=None,
+        likelihood_batch_size: int | None = None,
 ) -> ConstrainedSampleBatch:
     """Execute one local or worker-side constrained-sampling batch.
 
@@ -135,7 +133,9 @@ def sample_request(
     from_root = request.valid & request.from_root
     chain_valid = request.valid & ~request.from_root
     width = request.valid.shape[0]
+    settings = None if request.directions is None else request.directions.reflection
     empty = ConstrainedSampleBatch(
+        reflection_stats=None if settings is None else ReflectionStats.empty(settings, width),
         U_samples=jax.tree.map(jnp.zeros_like, request.seed_points.U0),
         log_likelihoods=jnp.full_like(request.log_L_constraints, -jnp.inf),
         num_likelihood_evaluations=jnp.zeros((width,), mp_policy.count_dtype),
@@ -150,16 +150,13 @@ def sample_request(
             ),
             valid_mask=jnp.zeros((width,), mp_policy.bool_dtype),
         ),
-        num_directions=jnp.zeros((width,), mp_policy.count_dtype),
-        num_isotropic=jnp.zeros((width,), mp_policy.count_dtype),
     )
 
     def draw_roots(unused):
-        U, log_L, num_evals = jax.vmap(
-            lambda key, valid: sample_prior(
-                key, model, args, params, valid=valid,
-            )
-        )(request.keys, from_root)
+        U, log_L, num_evals = sample_prior_batch(
+            request.keys, model, args, params, valid=from_root,
+            likelihood_batch_size=likelihood_batch_size or 32,
+        )
         return dataclasses.replace(
             empty, U_samples=U, log_likelihoods=log_L,
             num_likelihood_evaluations=num_evals,
@@ -181,21 +178,24 @@ def sample_request(
             from_root=jnp.zeros_like(chain_valid),
             log_L_constraints=fill(request.log_L_constraints),
             seed_points=jax.tree.map(fill, request.seed_points),
+            seed_ids=fill(request.seed_id_array()),
         )
-        sampled = sampler.get_samples(
-            chains, model=model, args=args, params=params,
-        )
+        if sampler._continuation() is not None and width > 1:
+            sampled = run_chains(
+                sampler, chains, model=model, args=args, params=params,
+                likelihood_batch_size=likelihood_batch_size, retain_coordinates=False,
+            )
+        else:
+            sampled = sampler.get_samples(chains, model=model, args=args, params=params)
         if sampled.phantom_samples.valid_mask.shape != (width,):
             raise ValueError("Phantom validity must be one scalar per chain.")
         return dataclasses.replace(
             sampled,
             # Custom samplers may count in int32. Scheduled prior and chain
             # branches share the run's count dtype, as stored samples do.
-            num_likelihood_evaluations=(
-                sampled.num_likelihood_evaluations.astype(
-                    mp_policy.count_dtype,
-                )
-            ),
+            num_likelihood_evaluations=jnp.where(
+                chain_valid, sampled.num_likelihood_evaluations, 0,
+            ).astype(mp_policy.count_dtype),
             phantom_samples=dataclasses.replace(
                 sampled.phantom_samples,
                 U_samples=None,

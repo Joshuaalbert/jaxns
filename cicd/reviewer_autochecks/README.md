@@ -1,14 +1,5 @@
-# Reviewer Autochecks
+# Reviewer checks
 
-Reviewer autochecks enforce mechanically reviewable requirements which are
-not themselves scientific invariants. They are intentionally separate from
-unit and system tests.
+The reviewer job collects the entire unit suite with pytest and validates the links from each collected case to the design requirements. This also covers marks inherited from a module, class or parametrization. The unit suite includes the checks for repository layout, pytree dataclass mutability and array-shape documentation.
 
-`test_coverage_record.py` verifies that invariant keys exactly match the
-design document, referenced test functions exist, test names are unique, and
-every active unit test is classified exactly once as invariant or
-non-invariant coverage. It deliberately permits uncovered invariants during a
-feature pull request; the pre-release gate does not.
-
-`test_repository_structure.py` checks the design/CI files and enforces the
-array-shape comments required on pytree dataclass fields in production source.
+Run `python -m pytest --collect-only --check-requirements cicd/tests` to audit every link without running the scientific computations. Run the tests themselves to see whether their assertions pass.

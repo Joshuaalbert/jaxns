@@ -1,6 +1,7 @@
 import jax
 import jax.random
 import numpy as np
+import pytest
 import tensorflow_probability.substrates.jax as tfp
 
 from jaxns.jaxify import jaxify_likelihood
@@ -8,6 +9,7 @@ from jaxns.jaxify import jaxify_likelihood
 tfpd = tfp.distributions
 
 
+@pytest.mark.requirement("REQ-252")
 def test_jaxify_likelihood():
     def log_likelihood(x, y):
         return np.sum(x, axis=-1) + np.sum(y, axis=-1)

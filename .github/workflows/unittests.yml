@@ -36,8 +36,8 @@ jobs:
           flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
           # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
           flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-      - name: Test with pytest
-        run: python -m pytest -s cicd/tests
+      - name: Run unit tests and check requirement coverage in both directions
+        run: python -m pytest -s cicd/tests --check-requirements
 
       - name: Reviewer autochecks
         run: python -m pytest cicd/reviewer_autochecks
@@ -49,11 +49,3 @@ jobs:
           (github.event_name == 'pull_request' &&
           github.base_ref == 'main' && github.head_ref == 'develop'))
         run: python -m pytest cicd/system_tests
-
-      - name: Pre-release autochecks
-        if: >-
-          matrix.python-version == '3.12' &&
-          (github.event_name == 'push' ||
-          (github.event_name == 'pull_request' &&
-          github.base_ref == 'main' && github.head_ref == 'develop'))
-        run: python cicd/pre_release_autochecks/check_all_invariants_covered.py

@@ -14,16 +14,9 @@ from jaxns.samples import SeedPoint
 from jaxns.sampling.batching import (
     sample_complete_chains as _sample_complete_chains,
 )
-from jaxns.sampling.ellipsoid import (
-    component_probabilities,
-    component_probabilities_reference,
-    empty_sampler_data,
-)
 from jaxns.sampling.protocol import ConstrainedSampleRequest
 from jaxns.sampling.slice import (
     _new_proposal,
-    _sample_direction,
-    _sample_ellipsoidal_direction,
 )
 
 
@@ -46,6 +39,7 @@ class QuadraticModel(PureDataclassPytree):
 QuadraticModel.register_pytree()
 
 
+@pytest.mark.requirement("REQ-101", "REQ-160", "REQ-192", "REQ-196", "REQ-238")
 def test_stationary_chains_preserve_classic_and_phantom_disk_marginals():
     model = QuadraticModel(centre=jnp.asarray([0.5, 0.5]))
     width = 4096
@@ -66,7 +60,6 @@ def test_stationary_chains_preserve_classic_and_phantom_disk_marginals():
         seed_points=SeedPoint(
             U0=seeds, log_L0=jax.vmap(model.log_likelihood)(seeds),
         ),
-        sampler_data=None,
     )
     sampler = UniDimSliceSampler(num_slices=4, num_phantom_samples=3)
     sampled = jax.jit(lambda r: sampler.get_samples(r, model=model))(request)
@@ -94,6 +87,7 @@ def test_stationary_chains_preserve_classic_and_phantom_disk_marginals():
         assert abs(correlation) < 0.09
 
 
+@pytest.mark.requirement("REQ-101", "REQ-108", "REQ-165")
 def test_scalar_chain_counts_each_likelihood_evaluation_once():
     calls = []
 
@@ -115,6 +109,7 @@ def test_scalar_chain_counts_each_likelihood_evaluation_once():
     assert len(calls) > sampler.num_slices
 
 
+@pytest.mark.requirement("REQ-147", "REQ-152")
 @pytest.mark.parametrize("num_slices,width", [(2, 1), (32, 8)])
 def test_sampler_uses_the_model_supplied_for_each_request(num_slices, width):
     """Reusing transition settings must never reuse another run's model."""
@@ -194,7 +189,6 @@ def _request(width: int) -> ConstrainedSampleRequest:
             U0=seeds,
             log_L0=log_likelihoods,
         ),
-        sampler_data=None,
     )
 
 
@@ -211,10 +205,10 @@ def _periodic_request(width: int) -> ConstrainedSampleRequest:
             U0=seeds,
             log_L0=log_likelihoods,
         ),
-        sampler_data=None,
     )
 
 
+@pytest.mark.requirement("REQ-033", "REQ-064", "REQ-106", "REQ-107", "REQ-108", "REQ-165")
 def test_slice_continuations_preserve_complete_chain_outputs():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(
@@ -231,14 +225,27 @@ def test_slice_continuations_preserve_complete_chain_outputs():
 
     # The fixed logical IDs, random streams, phantom prefix, and counters must
     # survive removal of the barrier between individual slice transitions.
-    for expected, actual in zip(
-        jax.tree.leaves(reference),
-        jax.tree.leaves(continued),
-        strict=True,
-    ):
-        np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))
+    np.testing.assert_array_equal(continued.U_samples, reference.U_samples)
+    np.testing.assert_array_equal(
+        continued.num_likelihood_evaluations, reference.num_likelihood_evaluations,
+    )
+    np.testing.assert_array_equal(
+        continued.phantom_samples.U_samples, reference.phantom_samples.U_samples,
+    )
+    np.testing.assert_array_equal(
+        continued.phantom_samples.valid_mask, reference.phantom_samples.valid_mask,
+    )
+    # XLA can fuse the quadratic likelihood differently in the two layouts.
+    # Permit the final rounding bit only for that reduction at identical points.
+    np.testing.assert_array_max_ulp(continued.log_likelihoods, reference.log_likelihoods, 1)
+    np.testing.assert_array_max_ulp(
+        continued.phantom_samples.log_L, reference.phantom_samples.log_L, 1,
+    )
+    assert np.all(continued.log_likelihoods > request.log_L_constraints)
+    assert np.all(continued.phantom_samples.log_L > request.log_L_constraints[:, None])
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-191")
 def test_phantom_capacity_retains_start_prefix_and_excludes_classic():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     seed = SeedPoint(
@@ -287,6 +294,7 @@ def test_phantom_capacity_retains_start_prefix_and_excludes_classic():
     )
 
 
+@pytest.mark.requirement("REQ-009", "REQ-017")
 def test_phantom_capacity_validation():
 
     for non_python_integer in (np.int64(2), jnp.asarray(2)):
@@ -308,6 +316,7 @@ def test_phantom_capacity_validation():
     assert UniDimSliceSampler(num_slices=4, num_phantom_samples=0).num_phantom() == 0
 
 
+@pytest.mark.requirement("REQ-064", "REQ-071", "REQ-072", "REQ-106", "REQ-108", "REQ-155")
 def test_periodic_slice_continuations_preserve_complete_chain_outputs():
     """The pool scheduler preserves each random-chart scalar transition."""
     model = CircularModel(centre=jnp.asarray([0.99, 0.01]))
@@ -351,6 +360,7 @@ def test_periodic_slice_continuations_preserve_complete_chain_outputs():
         assert np.all(np.asarray(leaf) < 1.0)
 
 
+@pytest.mark.requirement("REQ-072", "REQ-108", "REQ-163")
 def test_periodic_scalar_and_vmapped_chains_share_one_transition_law():
     """Batch width changes execution only, not a logical chain's result."""
     width = 4
@@ -394,13 +404,14 @@ def test_periodic_scalar_and_vmapped_chains_share_one_transition_law():
             np.testing.assert_array_equal(actual, expected)
 
 
+@pytest.mark.requirement("REQ-072", "REQ-155")
 def test_random_charts_preserve_uniform_circular_measure():
     """A flat circular slice remains uniform after random chart mixtures."""
     U0 = TreeField(jnp.asarray([0.99]))
     direction = TreeField(jnp.asarray([1.0]))
 
     def draw(key):
-        point, _, _, _, _ = _new_proposal(
+        point, _, _ = _new_proposal(
             key=key,
             U0=U0,
             direction=direction,
@@ -429,6 +440,7 @@ def test_random_charts_preserve_uniform_circular_measure():
     assert np.all(np.asarray(samples) < 1.0)
 
 
+@pytest.mark.requirement("REQ-072", "REQ-164")
 def test_mixed_cylinder_crosses_only_the_periodic_seam():
     """Endpoint adjacency is periodic while the companion cube face is hard."""
     width = 256
@@ -444,7 +456,6 @@ def test_mixed_cylinder_crosses_only_the_periodic_seam():
             U0=seeds,
             log_L0=jnp.zeros((width,)),
         ),
-        sampler_data=None,
     )
     sampler = UniDimSliceSampler(
         num_slices=16,
@@ -460,6 +471,7 @@ def test_mixed_cylinder_crosses_only_the_periodic_seam():
     assert np.all(samples < 1.0)
 
 
+@pytest.mark.requirement("REQ-106", "REQ-107", "REQ-108")
 def test_slice_continuations_handle_one_scalar_transition():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(
@@ -476,8 +488,7 @@ def test_slice_continuations_handle_one_scalar_transition():
     assert int(result.num_likelihood_evaluations[0]) >= 1
 
 
-
-
+@pytest.mark.requirement("REQ-033", "REQ-107")
 def test_narrow_batch_keeps_complete_chain_reference():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(num_slices=40)
@@ -493,6 +504,7 @@ def test_narrow_batch_keeps_complete_chain_reference():
         np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))
 
 
+@pytest.mark.requirement("REQ-064", "REQ-107")
 def test_continuation_outer_jit_captures_registered_function_args():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(num_slices=32)
@@ -511,124 +523,7 @@ def test_continuation_outer_jit_captures_registered_function_args():
     assert np.all(np.asarray(observed.log_likelihoods) > -0.25)
 
 
-def test_slice_continuations_preserve_gmm_direction_law():
-    model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
-    sampler = UniDimSliceSampler(
-        num_slices=32,
-        num_phantom_samples=2,
-    )
-    data = empty_sampler_data(num_components=1, dimension=2)
-    data = dataclasses.replace(
-        data,
-        radii=jnp.asarray([[2.0, 0.5]]),
-        rotations=jnp.eye(2)[None],
-        log_volumes=jnp.zeros((1,)),
-        log_L_at_mean=jnp.ones((1,)),
-        valid=jnp.ones((1,), dtype=jnp.bool_),
-        enabled=jnp.asarray(True),
-        iso_prob=jnp.asarray(0.01),
-    )
-    request = dataclasses.replace(_request(width=8), sampler_data=data)
-    reference = _sample_complete_chains(sampler, request, model=model)
-    continued = sampler.get_samples(request, model=model)
-
-    for expected, actual in zip(
-        jax.tree.leaves(reference),
-        jax.tree.leaves(continued),
-        strict=True,
-    ):
-        expected = np.asarray(expected)
-        actual = np.asarray(actual)
-        if np.issubdtype(expected.dtype, np.inexact):
-            # A transition-ordered scan preserves the reference reduction
-            # order up to ordinary machine roundoff. Keep this deliberately
-            # much tighter than a scientific tolerance: a larger discrepancy
-            # can change a difficult chain's subsequent slice path.
-            tolerance = 32 * np.finfo(expected.dtype).eps
-            np.testing.assert_allclose(
-                actual,
-                expected,
-                rtol=tolerance,
-                atol=tolerance,
-            )
-        else:
-            np.testing.assert_array_equal(actual, expected)
-
-
-@pytest.mark.parametrize(
-    ("num_slices", "width"),
-    [(32, 8), (8, 2)],
-)
-def test_disabled_retained_fit_matches_plain_isotropic_key_stream(
-        num_slices,
-        width,
-):
-    model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
-    sampler = UniDimSliceSampler(
-        num_slices=num_slices,
-        num_phantom_samples=2,
-    )
-    data = empty_sampler_data(num_components=1, dimension=2)
-    data = dataclasses.replace(
-        data,
-        radii=jnp.asarray([[8.0, 1.0]]),
-        rotations=jnp.eye(2)[None],
-        log_volumes=jnp.zeros((1,)),
-        log_L_at_mean=jnp.ones((1,)),
-        valid=jnp.ones((1,), dtype=jnp.bool_),
-        enabled=jnp.asarray(False),
-        iso_prob=jnp.asarray(0.0),
-    )
-    plain_request = _request(width=width)
-    retained_request = dataclasses.replace(
-        plain_request,
-        sampler_data=data,
-    )
-
-    plain = sampler.get_samples(plain_request, model=model)
-    retained = sampler.get_samples(retained_request, model=model)
-
-    # Disabling a retained fit takes the exact plain-isotropic key stream. The
-    # diagnostics remain nonzero because the explicit state-owned direction
-    # mode is still active and can be re-enabled without fitting again.
-    np.testing.assert_array_equal(retained.U_samples, plain.U_samples)
-    np.testing.assert_array_equal(
-        retained.log_likelihoods,
-        plain.log_likelihoods,
-    )
-    np.testing.assert_array_equal(
-        retained.num_likelihood_evaluations,
-        plain.num_likelihood_evaluations,
-    )
-    for expected, actual in zip(
-        jax.tree.leaves(plain.phantom_samples),
-        jax.tree.leaves(retained.phantom_samples),
-        strict=True,
-    ):
-        expected = np.asarray(expected)
-        actual = np.asarray(actual)
-        if np.issubdtype(expected.dtype, np.inexact):
-            # The outer conditional may change likelihood reduction fusion;
-            # permit only ordinary roundoff, never a different random stream.
-            tolerance = 32 * np.finfo(expected.dtype).eps
-            np.testing.assert_allclose(
-                actual,
-                expected,
-                rtol=tolerance,
-                atol=tolerance,
-            )
-        else:
-            np.testing.assert_array_equal(actual, expected)
-    np.testing.assert_array_equal(
-        retained.num_directions,
-        jnp.full((width,), num_slices),
-    )
-    np.testing.assert_array_equal(
-        retained.num_isotropic,
-        retained.num_directions,
-    )
-
-
+@pytest.mark.requirement("REQ-065", "REQ-106", "REQ-108", "REQ-165")
 def test_slice_continuations_do_not_execute_scheduler_padding():
     model = QuadraticModel(centre=jnp.asarray([0.45, 0.55]))
     sampler = UniDimSliceSampler(
@@ -652,7 +547,6 @@ def test_slice_continuations_do_not_execute_scheduler_padding():
             ),
             log_L0=request.seed_points.log_L0[:1],
         ),
-        sampler_data=None,
     )
 
     reference = sampler.get_samples(scalar_request, model=model)
@@ -679,130 +573,3 @@ def test_slice_continuations_do_not_execute_scheduler_padding():
             rtol=1e-5,
             atol=1e-6,
         )
-
-
-def _log_likelihood_1d(U):
-    x = U[0]
-    return -(x - 0.5) ** 2
-
-
-
-
-
-
-
-
-def test_component_eligibility_uses_fitted_mean_likelihood():
-    data = empty_sampler_data(num_components=3, dimension=2)
-    data = dataclasses.replace(
-        data,
-        log_volumes=jnp.log(jnp.asarray([1.0, 3.0, 8.0])),
-        log_L_at_mean=jnp.asarray([0.0, 2.0, 5.0]),
-        valid=jnp.asarray([True, True, False]),
-        enabled=jnp.asarray(True),
-    )
-    probabilities = component_probabilities(data, jnp.asarray(0.0))
-    reference = component_probabilities_reference(
-        np.log(np.asarray([1.0, 3.0, 8.0])),
-        np.asarray([0.0, 2.0, 5.0]),
-        np.asarray([True, True, False]),
-        True,
-        0.0,
-        2,
-    )
-
-    # The fitted mean is the component's analytical high-water mark. An
-    # empirical member maximum could exceed the contour for the first
-    # component, but that statistic is intentionally not part of this law.
-    # Equality is strict, and invalid fitted geometry remains ineligible.
-    np.testing.assert_allclose(probabilities, reference)
-    np.testing.assert_allclose(probabilities, np.asarray([0.0, 1.0, 0.0]))
-
-
-def test_component_selection_uses_contour_trimmed_volume_in_dimension():
-    data = empty_sampler_data(num_components=2, dimension=3)
-    data = dataclasses.replace(
-        data,
-        log_volumes=jnp.zeros((2,)),
-        log_L_at_mean=jnp.asarray([0.5, 2.0]),
-        valid=jnp.ones((2,), dtype=jnp.bool_),
-        enabled=jnp.asarray(True),
-    )
-
-    probabilities = component_probabilities(data, jnp.asarray(0.0))
-    reference = component_probabilities_reference(
-        np.zeros((2,)),
-        np.asarray([0.5, 2.0]),
-        np.ones((2,), dtype=bool),
-        True,
-        0.0,
-        3,
-    )
-
-    # Equal covariance volumes are trimmed to radii squared 1 and 4. In three
-    # dimensions their super-level volumes therefore have ratio 1:8.
-    np.testing.assert_allclose(probabilities, reference, rtol=1e-6)
-    np.testing.assert_allclose(
-        probabilities,
-        np.asarray([1.0 / 9.0, 8.0 / 9.0]),
-        rtol=1e-6,
-    )
-
-
-def test_ellipsoidal_direction_jit_vmap_uses_eligible_geometry():
-    data = empty_sampler_data(num_components=2, dimension=2)
-    data = dataclasses.replace(
-        data,
-        radii=jnp.asarray([[8.0, 1.0], [1.0, 8.0]]),
-        rotations=jnp.repeat(jnp.eye(2)[None, :, :], 2, axis=0),
-        log_volumes=jnp.zeros((2,)),
-        log_L_at_mean=jnp.asarray([0.0, 2.0]),
-        valid=jnp.asarray([True, True]),
-        enabled=jnp.asarray(True),
-        iso_prob=jnp.asarray(0.0),
-    )
-    keys = random.split(random.PRNGKey(13), 2048)
-    draw = jax.jit(jax.vmap(
-        lambda key: _sample_ellipsoidal_direction(
-            key,
-            TreeField(jnp.asarray([0.5, 0.5])),
-            jnp.asarray(0.0),
-            data,
-        ).tree
-    ))
-    directions = draw(keys)
-    np.testing.assert_allclose(
-        jnp.linalg.norm(directions, axis=1),
-        1.0,
-        rtol=1e-6,
-    )
-    assert jnp.mean(jnp.square(directions[:, 1])) > 0.75
-
-
-def test_disabled_ellipsoidal_directions_are_exact_isotropic_fallback():
-    data = empty_sampler_data(num_components=1, dimension=2)
-    data = dataclasses.replace(
-        data,
-        radii=jnp.asarray([[8.0, 1.0]]),
-        rotations=jnp.eye(2)[None],
-        log_volumes=jnp.zeros((1,)),
-        log_L_at_mean=jnp.ones((1,)),
-        valid=jnp.ones((1,), dtype=jnp.bool_),
-        enabled=jnp.asarray(False),
-        # Disabling the fit, rather than this safety mixture, owns the
-        # deterministic fallback exercised here.
-        iso_prob=jnp.asarray(0.0),
-    )
-    key = random.PRNGKey(14)
-    point = TreeField(jnp.asarray([0.5, 0.5]))
-    isotropic_key = random.split(key, 4)[0]
-
-    fallback = _sample_ellipsoidal_direction(
-        key,
-        point,
-        jnp.asarray(0.0),
-        data,
-    ).tree
-    isotropic = _sample_direction(isotropic_key, point).tree
-
-    np.testing.assert_array_equal(fallback, isotropic)

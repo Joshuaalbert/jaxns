@@ -29,9 +29,9 @@ from jaxns.constrained_sampler import (
 )
 from jaxns.core import NestedSampler
 from jaxns.depth_condition import DepthCondition
+from jaxns.model import PriorMetadata
 from jaxns.pytree import PureDataclassPytree
 from jaxns.samples import PhantomSamples, SeedPoint
-from jaxns.sampling.ellipsoid import empty_sampler_data
 
 
 @dataclasses.dataclass(slots=True, frozen=True)
@@ -75,8 +75,9 @@ class DeterministicSampler(PureDataclassPytree, AbstractSampler):
 DeterministicSampler.register_pytree()
 
 
+@pytest.mark.requirement("REQ-062", "REQ-063")
 def test_compiled_depth_signature_contains_only_runtime_dependencies():
-    """Materialised schedules own allocation policy and replacement width."""
+    """The compiled sampler receives only physical batching and run limits."""
     parameters = inspect.signature(depth._run_depth).parameters
     assert tuple(parameters) == (
         "state",
@@ -84,6 +85,7 @@ def test_compiled_depth_signature_contains_only_runtime_dependencies():
         "depth_cond",
         "max_samples",
         "max_batches",
+        "likelihood_batch_size",
     )
 
 
@@ -91,10 +93,10 @@ def test_compiled_depth_signature_contains_only_runtime_dependencies():
 class TwoDimensionalModel(PureDataclassPytree):
     """Small vector model for exercising direction geometry in the core."""
 
-    def _periodic_coordinates(self, args=(), params=None) -> tuple[bool, ...]:
+    def _prior_metadata(self, args=(), params=None) -> PriorMetadata:
         """Match the internal model geometry contract used by runners."""
         del args, params
-        return False, False
+        return PriorMetadata((False, False), ())
 
     def U_ndims(self, args=(), params=None) -> int:
         del args, params
@@ -118,52 +120,6 @@ class TwoDimensionalModel(PureDataclassPytree):
 
 
 TwoDimensionalModel.register_pytree()
-
-
-@dataclasses.dataclass(slots=True, frozen=True)
-class NarrowTwoDimensionalModel(PureDataclassPytree):
-    """Higher-information target for staged direction integration tests."""
-
-    def _periodic_coordinates(self, args=(), params=None) -> tuple[bool, ...]:
-        del args, params
-        return False, False
-
-    def U_ndims(self, args=(), params=None) -> int:
-        del args, params
-        return 2
-
-    def sample_U(self, key, args=(), params=None):
-        del args, params
-        return jax.random.uniform(key, shape=(2,))
-
-    def transform_to_X(self, U, args=(), params=None):
-        del args, params
-        return U
-
-    def log_likelihood(self, U, args=(), params=None):
-        del args, params
-        return -25.0 * jnp.sum(
-            jnp.square(U - jnp.asarray([0.3, 0.7]))
-        )
-
-
-NarrowTwoDimensionalModel.register_pytree()
-
-
-@dataclasses.dataclass(slots=True, frozen=True)
-class FitOnlyModel(PureDataclassPytree):
-    """Model metadata whose likelihood must never run during a State fit."""
-
-    def _periodic_coordinates(self, args=(), params=None) -> tuple[bool, ...]:
-        del args, params
-        return False, False
-
-    def log_likelihood(self, U, args=(), params=None):
-        del U, args, params
-        raise AssertionError("fit_gmm_directions evaluated the user likelihood")
-
-
-FitOnlyModel.register_pytree()
 
 
 def _allocation_plan(
@@ -212,6 +168,7 @@ def _heap_test_schedule():
     return state, schedule
 
 
+@pytest.mark.requirement("REQ-096")
 def test_continuations_wait_until_each_frozen_thread_has_started():
     """A narrow sampler window rotates breadth-first over a wider gap."""
     state = make_state(
@@ -270,6 +227,7 @@ def test_continuations_wait_until_each_frozen_thread_has_started():
     assert int(resumed.continuation_count) == 0
 
 
+@pytest.mark.requirement("REQ-096")
 def test_continuation_heap_returns_shallowest_frontier_first():
     state, schedule = _heap_test_schedule()
     schedule = dataclasses.replace(
@@ -310,6 +268,7 @@ def test_continuation_heap_returns_shallowest_frontier_first():
     assert int(last.thread_id[0]) == 10
 
 
+@pytest.mark.requirement("REQ-070", "REQ-096")
 def test_continuation_heap_matches_reference_under_interleaved_updates():
     """Heap payloads stay aligned across arbitrary insertion and removal."""
     _, schedule = _heap_test_schedule()
@@ -362,6 +321,7 @@ def test_continuation_heap_matches_reference_under_interleaved_updates():
     assert int(schedule.continuation_count) == 0
 
 
+@pytest.mark.requirement("REQ-080", "REQ-081")
 def test_resize_threads_preserves_a_nonempty_continuation_heap():
     _, schedule = _heap_test_schedule()
     schedule = dataclasses.replace(
@@ -410,6 +370,7 @@ def test_resize_threads_preserves_a_nonempty_continuation_heap():
     )
 
 
+@pytest.mark.requirement("REQ-096")
 def test_continuation_heap_fills_bound_without_overwrite():
     _, schedule = _heap_test_schedule()
     queue_size = schedule.continuation_parent_idx.shape[0]
@@ -446,6 +407,7 @@ def test_continuation_heap_fills_bound_without_overwrite():
     )
 
 
+@pytest.mark.requirement("REQ-063", "REQ-097", "REQ-099", "REQ-159")
 def test_sentinel_threads_do_not_select_or_reserve_stationary_seeds():
     state = make_state(
         root_out_degree=2,
@@ -470,6 +432,7 @@ def test_sentinel_threads_do_not_select_or_reserve_stationary_seeds():
     assert int(schedule.num_start_seeds) == 0
 
 
+@pytest.mark.requirement("REQ-063", "REQ-098", "REQ-196", "REQ-210")
 def test_same_contour_parallel_threads_use_distinct_stationary_seeds():
     state = make_state(
         root_out_degree=3,
@@ -506,6 +469,7 @@ def test_same_contour_parallel_threads_use_distinct_stationary_seeds():
     assert int(work.seed_idx[0]) != int(work.seed_idx[1])
 
 
+@pytest.mark.requirement("REQ-098", "REQ-196", "REQ-210")
 def test_same_contour_thread_starts_remain_distinct_across_batches():
     """A narrow vmap must exhaust the eligible population at a real contour."""
     state = make_state(
@@ -550,6 +514,7 @@ def test_same_contour_thread_starts_remain_distinct_across_batches():
     assert reservation_counts == [2, 4, 0]
 
 
+@pytest.mark.requirement("REQ-097", "REQ-098", "REQ-210")
 def test_nonroot_start_reservation_is_not_bounded_by_batch_width():
     """Twelve starts must partition thirteen seeds through width two."""
     state = make_state(
@@ -602,6 +567,7 @@ def test_nonroot_start_reservation_is_not_bounded_by_batch_width():
     assert reservation_counts == [2, 4, 6, 8, 10, 0]
 
 
+@pytest.mark.requirement("REQ-081", "REQ-098", "REQ-251")
 def test_start_seed_reservations_rehash_exactly_when_storage_grows():
     """Compact coordination storage grows without dropping identities."""
     sample_capacity = 64
@@ -661,6 +627,14 @@ def test_start_seed_reservations_rehash_exactly_when_storage_grows():
     grown = schedule.resize_start_seed_reservations(2 * original_size)
     assert grown.start_seed_reservation_idx.shape == (2 * original_size,)
     assert int(grown.num_published_start_seeds) == len(seed_indices)
+    # A new generation at the same capacity reuses the compiled rehash.
+    # All of the previous generation's reservations must be absent.
+    following = dataclasses.replace(
+        schedule, current_start_group=schedule.current_start_group + 1,
+    )
+    with jax.no_tracing():
+        empty = following.resize_start_seed_reservations(2 * original_size)
+    assert np.all(np.asarray(empty.start_seed_reservation_idx) == -1)
     for seed_idx in seed_indices:
         assert bool(depth._seed_reservation_contains(
             grown.start_seed_reservation_idx,
@@ -680,6 +654,7 @@ def test_start_seed_reservations_rehash_exactly_when_storage_grows():
         ))
 
 
+@pytest.mark.requirement("REQ-098")
 def test_start_seed_reservation_storage_is_independent_of_sample_capacity():
     """A large race must not enlarge repeated start-seed coordination."""
     sizes = []
@@ -715,6 +690,7 @@ def test_start_seed_reservation_storage_is_independent_of_sample_capacity():
     assert sizes == [16, 16]
 
 
+@pytest.mark.requirement("REQ-097")
 @pytest.mark.parametrize(
     "eligible",
     [
@@ -735,6 +711,7 @@ def test_reservoir_rank_lookup_matches_dense_reference(eligible):
     np.testing.assert_array_equal(np.asarray(actual), expected)
 
 
+@pytest.mark.requirement("REQ-097", "REQ-210")
 def test_thread_starts_partition_published_and_retained_stationary_seeds():
     """A start group spreads across published and retained recent seeds."""
     source = make_state(
@@ -815,6 +792,7 @@ def test_thread_starts_partition_published_and_retained_stationary_seeds():
     assert np.all(np.abs(counts[1:] - 256 / 7) < 4 * sigma)
 
 
+@pytest.mark.requirement("REQ-070", "REQ-097", "REQ-209")
 def test_frozen_seed_rank_index_matches_every_brute_force_interval():
     """Wavelet queries return each concrete crossing edge exactly once."""
     state = make_state(
@@ -865,6 +843,7 @@ def test_frozen_seed_rank_index_matches_every_brute_force_interval():
         assert set(np.asarray(selected).tolist()) == expected
 
 
+@pytest.mark.requirement("REQ-098", "REQ-162", "REQ-209")
 def test_mixed_contour_seed_groups_remain_distinct_after_rejection():
     state = make_state(
         root_out_degree=2,
@@ -909,6 +888,7 @@ def test_mixed_contour_seed_groups_remain_distinct_after_rejection():
         assert state.samples.log_L_constraints[seed_idx] <= constraint
 
 
+@pytest.mark.requirement("REQ-063", "REQ-099", "REQ-208", "REQ-211")
 def test_missing_stationary_seed_reparents_to_closest_shallower_contour():
     """A seedless requested contour records the nearest valid parent law."""
     state = make_state(
@@ -958,6 +938,7 @@ def test_missing_stationary_seed_reparents_to_closest_shallower_contour():
     assert float(work.log_L_constraint[0]) == 1.0
 
 
+@pytest.mark.requirement("REQ-099", "REQ-211")
 def test_effective_fallback_contour_orders_start_before_continuation():
     """Frontier order follows the contour actually sampled after fallback."""
     state = make_state(
@@ -1007,6 +988,7 @@ def test_effective_fallback_contour_orders_start_before_continuation():
     assert int(filled.thread_id[0]) == 0
 
 
+@pytest.mark.requirement("REQ-099", "REQ-211")
 def test_seedless_continuation_heap_uses_its_effective_contour():
     """A reparented continuation keeps its request but sorts by fallback."""
     state = make_state(
@@ -1056,6 +1038,7 @@ def test_seedless_continuation_heap_uses_its_effective_contour():
     assert float(filled.log_L_constraint[0]) == 2.0
 
 
+@pytest.mark.requirement("REQ-098", "REQ-210")
 def test_pending_same_contour_seeds_are_reserved_across_refills():
     state = make_state(
         root_out_degree=2,
@@ -1092,6 +1075,7 @@ def test_pending_same_contour_seeds_are_reserved_across_refills():
     assert set(np.asarray(selected).tolist()) == {2, 3}
 
 
+@pytest.mark.requirement("REQ-097", "REQ-098", "REQ-210")
 def test_post_freeze_pending_start_is_counted_once():
     """A pending appended seed must not shrink the distinct pool twice."""
     source = make_state(
@@ -1156,6 +1140,7 @@ def test_post_freeze_pending_start_is_counted_once():
     assert set(np.asarray(work.seed_idx).tolist()) == {1, 2, 3}
 
 
+@pytest.mark.requirement("REQ-097", "REQ-098", "REQ-210")
 def test_evicted_recent_reservations_do_not_hide_unseen_stationary_seeds():
     """Exhaustion counts the current frozen+reservoir union exactly."""
     source = make_state(
@@ -1222,6 +1207,7 @@ def test_evicted_recent_reservations_do_not_hide_unseen_stationary_seeds():
     assert set(np.asarray(work.seed_idx).tolist()) == {2, 4}
 
 
+@pytest.mark.requirement("REQ-097")
 def test_seed_pool_uses_value_independent_post_freeze_reservoir():
     source = make_state(
         root_out_degree=2,
@@ -1282,6 +1268,7 @@ def test_seed_pool_uses_value_independent_post_freeze_reservoir():
     assert set(np.asarray(jax.vmap(draw)(keys)).tolist()) == {2}
 
 
+@pytest.mark.requirement("REQ-098", "REQ-210")
 def test_appended_seed_population_remains_distinct_when_large_enough():
     """Eligible reservoir rows extend the exact no-replacement pool."""
     source = make_state(
@@ -1337,6 +1324,7 @@ def test_appended_seed_population_remains_distinct_when_large_enough():
     assert set(np.asarray(selected).tolist()) == {1, 2, 3}
 
 
+@pytest.mark.requirement("REQ-097")
 def test_seed_source_refresh_uses_geometric_generations():
     source = make_state(
         root_out_degree=2,
@@ -1419,11 +1407,11 @@ def test_seed_source_refresh_uses_geometric_generations():
     assert grown_schedule.continuation_parent_idx.shape[0] == 10
 
 
+@pytest.mark.requirement("REQ-067")
 def test_seed_publication_preserves_frozen_thread_target():
     sampler = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=2,
         initial_capacity=64,
         unlimited_samples=True,
@@ -1452,6 +1440,7 @@ def test_seed_publication_preserves_frozen_thread_target():
     assert bool(completed.depth_reached)
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068", "REQ-096", "REQ-174")
 def test_seed_publication_merges_generation_larger_than_thread_heap():
     source = make_state(
         root_out_degree=100,
@@ -1542,6 +1531,7 @@ def test_seed_publication_merges_generation_larger_than_thread_heap():
     assert not bool(jnp.any(updated.seed_reservoir_valid))
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068", "REQ-174")
 def test_seed_publication_merges_root_dominated_refresh_generation():
     """The source watermark must never skip rows absent from sorted order."""
     capacity = 600
@@ -1605,6 +1595,7 @@ def test_seed_publication_merges_root_dominated_refresh_generation():
     )
 
 
+@pytest.mark.requirement("REQ-078", "REQ-081")
 def test_thread_storage_grows_independently_of_sample_storage():
     state = make_state(
         root_out_degree=2,
@@ -1708,6 +1699,7 @@ def test_thread_storage_grows_independently_of_sample_storage():
         assert frontier[(child - 1) // 2] <= frontier[child]
 
 
+@pytest.mark.requirement("REQ-096")
 def test_frozen_target_projects_by_successor_contour():
     state = make_state(
         root_out_degree=2,
@@ -1746,11 +1738,11 @@ def test_frozen_target_projects_by_successor_contour():
     )
 
 
+@pytest.mark.requirement("REQ-068")
 def test_depth_epoch_appends_without_reordering_coordinate_payload():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=3,
         initial_capacity=3,
         sampler=DeterministicSampler(),
@@ -1784,6 +1776,7 @@ def test_depth_epoch_appends_without_reordering_coordinate_payload():
     )
 
 
+@pytest.mark.requirement("REQ-113", "REQ-123")
 def test_depth_relevance_is_a_complete_prefix_when_remaining_mass_rises():
     valid = jnp.asarray([True, True, True, False])
     plan = AllocationPlan(
@@ -1809,6 +1802,7 @@ def test_depth_relevance_is_a_complete_prefix_when_remaining_mass_rises():
     np.testing.assert_array_equal(np.asarray(relevant), np.asarray(valid))
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068")
 def test_likelihood_order_merges_only_integer_identities():
     log_likelihoods = jnp.asarray([2.0, 4.0, 3.0, 1.0, 5.0])
     order = initialise_likelihood_order(
@@ -1826,6 +1820,7 @@ def test_likelihood_order_merges_only_integer_identities():
     )
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068")
 def test_likelihood_order_rank_merge_matches_stable_reference():
     rng = np.random.default_rng(17)
     for old_count, batch_size, valid_count in (
@@ -1862,6 +1857,7 @@ def test_likelihood_order_rank_merge_matches_stable_reference():
         )
 
 
+@pytest.mark.requirement("REQ-067", "REQ-068", "REQ-081")
 def test_likelihood_order_publication_merges_new_rows_across_growth():
     state = make_state(
         root_out_degree=2,
@@ -1921,11 +1917,11 @@ def test_likelihood_order_publication_merges_new_rows_across_growth():
     )
 
 
+@pytest.mark.requirement("REQ-065", "REQ-220")
 def test_partial_batch_respects_non_multiple_max_samples():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=2,
         max_samples=3,
         initial_capacity=4,
         sampler=DeterministicSampler(),
@@ -1946,11 +1942,11 @@ def test_partial_batch_respects_non_multiple_max_samples():
     )
 
 
+@pytest.mark.requirement("REQ-066")
 def test_outer_target_uses_fixed_initial_degree_not_mutable_root_degree():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=1,
         max_samples=20,
         initial_capacity=20,
@@ -1972,11 +1968,11 @@ def test_outer_target_uses_fixed_initial_degree_not_mutable_root_degree():
     assert int(next_state.root_out_degree) == 3
 
 
+@pytest.mark.requirement("REQ-066", "REQ-206")
 def test_first_uniform_depth_view_uses_zero_based_allocation_target():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=2,
         sampler=DeterministicSampler(),
     )
@@ -1999,11 +1995,11 @@ def test_first_uniform_depth_view_uses_zero_based_allocation_target():
     assert int(tail_K) == 2
 
 
+@pytest.mark.requirement("REQ-060", "REQ-214", "REQ-237")
 def test_resume_uses_stored_key_and_matches_uninterrupted_run():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=8,
         initial_capacity=4,
         sampler=DeterministicSampler(),
@@ -2029,11 +2025,11 @@ def test_resume_uses_stored_key_and_matches_uninterrupted_run():
         np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
 
 
+@pytest.mark.requirement("REQ-060", "REQ-079", "REQ-080", "REQ-221")
 def test_python_goal_loop_reports_terminal_depth_budget_without_iteration():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=2,
         initial_capacity=2,
         sampler=DeterministicSampler(),
@@ -2052,11 +2048,11 @@ def test_python_goal_loop_reports_terminal_depth_budget_without_iteration():
     assert not bool(state.depth_reached)
 
 
+@pytest.mark.requirement("REQ-060", "REQ-080", "REQ-218")
 def test_filled_target_advances_allocation_without_exposing_user_goal():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=1,
         max_samples=4,
         initial_capacity=4,
@@ -2118,40 +2114,38 @@ def test_filled_target_advances_allocation_without_exposing_user_goal():
     assert not bool(returned.depth_reached)
 
 
+@pytest.mark.requirement("REQ-075", "REQ-076", "REQ-077", "REQ-122")
 def test_sample_storage_modes_are_explicit_and_inspectable():
     finite_default = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         sampler=DeterministicSampler(),
     )
     finite_default_config = finite_default._resolve_config(finite_default.model, (), None)
     assert finite_default_config.max_samples == 2 * run_config.SAMPLES_PER_ROOT
-    assert finite_default_config.initial_capacity == 2 + run_config.INITIAL_BATCHES
+    assert finite_default_config.initial_capacity == 2 + 2 * run_config.INITIAL_BATCHES
     assert finite_default_config.delta_K == 2
     assert not finite_default.unlimited_samples
 
     finite_large = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=5000,
         sampler=DeterministicSampler(),
     )
     finite_large_config = finite_large._resolve_config(finite_large.model, (), None)
     assert finite_large_config.max_samples == 5000
-    assert finite_large_config.initial_capacity == 2 + run_config.INITIAL_BATCHES
+    assert finite_large_config.initial_capacity == 2 + 2 * run_config.INITIAL_BATCHES
 
     unlimited = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         unlimited_samples=True,
         sampler=DeterministicSampler(),
     )
     unlimited_config = unlimited._resolve_config(unlimited.model, (), None)
     assert unlimited_config.max_samples is None
-    assert unlimited_config.initial_capacity == 2 + run_config.INITIAL_BATCHES
+    assert unlimited_config.initial_capacity == 2 + 2 * run_config.INITIAL_BATCHES
 
     with pytest.raises(ValueError, match="conflicts"):
         NestedSampler(
@@ -2170,11 +2164,11 @@ def _assert_single_depth_outcome(state):
     assert sum(outcomes) == 1
 
 
+@pytest.mark.requirement("REQ-062", "REQ-065", "REQ-078", "REQ-079", "REQ-080")
 def test_compiled_depth_classifies_normal_growth_and_terminal_returns():
     common = {
         "model": make_toy_model(),
         "root_allocation_degree": 2,
-        "replacement_width": 1,
         "delta_K": 1,
         "sampler": DeterministicSampler(),
     }
@@ -2233,17 +2227,22 @@ def test_compiled_depth_classifies_normal_growth_and_terminal_returns():
     assert int(terminal.goal_loop_iter) == 1
 
 
-def test_unlimited_growth_matches_preallocated_scientific_continuation():
+@pytest.mark.requirement(
+    "REQ-062", "REQ-078", "REQ-080", "REQ-081", "REQ-214", "REQ-217", "REQ-218",
+)
+@pytest.mark.parametrize(("width", "initial_capacity"), [(1, 2), (2, 3)])
+def test_unlimited_growth_matches_preallocated_scientific_continuation(width, initial_capacity):
     common = {
         "model": make_toy_model(),
         "root_allocation_degree": 2,
-        "replacement_width": 1,
-        "delta_K": 1,
+        "delta_K": width,
         "unlimited_samples": True,
         "sampler": DeterministicSampler(),
         "depth_condition": DepthCondition(),
     }
-    tiny = NestedSampler(initial_capacity=2, **common)
+    # Width two leaves one slot after the roots. Drawing a partial physical
+    # batch here would give the second lane a different sampling key.
+    tiny = NestedSampler(initial_capacity=initial_capacity, **common)
     preallocated = NestedSampler(initial_capacity=32, **common)
 
     observed_goal_boundaries = []
@@ -2265,7 +2264,7 @@ def test_unlimited_growth_matches_preallocated_scientific_continuation():
     # The tiny run crosses a physical growth boundary. The valid scientific
     # prefix and continuation state must remain independent of that
     # implementation-only pause.
-    assert grown.samples.log_likelihoods.shape[0] > 2
+    assert grown.samples.log_likelihoods.shape[0] > initial_capacity
     assert reference.samples.log_likelihoods.shape[0] == 32
     # Resizing is an implementation detail inside one depth epoch. A custom
     # scientific goal must only observe initial or completed depth boundaries.
@@ -2282,11 +2281,11 @@ def test_unlimited_growth_matches_preallocated_scientific_continuation():
         np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
 
 
+@pytest.mark.requirement("REQ-075", "REQ-079", "REQ-220")
 def test_finite_capacity_terminates_below_and_exactly_at_hard_maximum():
     common = {
         "model": make_toy_model(),
         "root_allocation_degree": 2,
-        "replacement_width": 2,
         "delta_K": 2,
         "sampler": DeterministicSampler(),
     }
@@ -2323,11 +2322,11 @@ def test_finite_capacity_terminates_below_and_exactly_at_hard_maximum():
     )
 
 
+@pytest.mark.requirement("REQ-019", "REQ-020", "REQ-081", "REQ-086")
 def test_state_checkpoint_round_trip_preserves_resume_key_and_order():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=4,
         sampler=DeterministicSampler(),
     )
@@ -2344,7 +2343,8 @@ def test_state_checkpoint_round_trip_preserves_resume_key_and_order():
     )
 
 
-def test_ellipsoidal_state_survives_checkpoint_growth_and_resume():
+@pytest.mark.requirement("REQ-081", "REQ-102", "REQ-214")
+def test_whitening_survives_checkpoint_growth_and_resume():
     model = TwoDimensionalModel()
     sampler = UniDimSliceSampler(
         num_slices=4,
@@ -2352,7 +2352,6 @@ def test_ellipsoidal_state_survives_checkpoint_growth_and_resume():
     common = {
         "model": model,
         "root_allocation_degree": 6,
-        "replacement_width": 2,
         "delta_K": 2,
         "unlimited_samples": True,
         "sampler": sampler,
@@ -2370,20 +2369,7 @@ def test_ellipsoidal_state_survives_checkpoint_growth_and_resume():
     grown = small.run_until_goal(goal, depth_cond=depth_cond, key=key)
     reference = large.run_until_goal(goal, depth_cond=depth_cond, key=key)
     assert grown.samples.log_likelihoods.shape[0] > 6
-    assert grown.sampler_data is None
-    grown = grown.fit_gmm_directions(
-        num_components=1,
-        num_iterations=3,
-    )
-    reference = reference.fit_gmm_directions(
-        num_components=1,
-        num_iterations=3,
-    )
-    assert int(grown.sampler_data.num_updates) > 0
-    assert bool(jnp.any(grown.sampler_data.valid))
-    assert bool(grown.sampler_data.enabled)
-    assert int(grown.sampler_data.num_directions) == 0
-
+    assert int(grown.covariance_data.num_updates) > 0
     grown = grown.trim()
     reference = reference.trim()
     for left, right in zip(
@@ -2409,8 +2395,8 @@ def test_ellipsoidal_state_survives_checkpoint_growth_and_resume():
         atol=0.0,
     )
     for left, right in zip(
-        jax.tree.leaves(grown.sampler_data),
-        jax.tree.leaves(reference.sampler_data),
+        jax.tree.leaves(grown.covariance_data),
+        jax.tree.leaves(reference.covariance_data),
         strict=True,
     ):
         left = np.asarray(left)
@@ -2422,8 +2408,8 @@ def test_ellipsoidal_state_survives_checkpoint_growth_and_resume():
 
     restored = pickle.loads(pickle.dumps(grown))
     for left, right in zip(
-        jax.tree.leaves(restored.sampler_data),
-        jax.tree.leaves(grown.sampler_data),
+        jax.tree.leaves(restored.covariance_data),
+        jax.tree.leaves(grown.covariance_data),
         strict=True,
     ):
         np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
@@ -2451,86 +2437,16 @@ def test_ellipsoidal_state_survives_checkpoint_growth_and_resume():
         np.testing.assert_array_equal(np.asarray(left), np.asarray(right))
 
 
-def test_user_stages_gmm_directions_between_uncertainty_goals():
-    """Exercise the public isotropic -> fit -> GMM continuation workflow."""
-    model = NarrowTwoDimensionalModel()
-    sampler = UniDimSliceSampler(num_slices=4)
-    ns = NestedSampler(
-        model=model,
-        root_allocation_degree=8,
-        replacement_width=8,
-        max_samples=12_000,
-        sampler=sampler,
-    )
-
-    def first_goal(state):
-        return bool(state.expected_log_Z_uncert < 0.2)
-
-    state = ns.run_until_goal(
-        first_goal,
-        depth_cond=DepthCondition(),
-        key=jax.random.PRNGKey(290),
-    )
-    assert float(state.expected_log_Z_uncert) < 0.2
-    assert state.sampler_data is None
-
-    fit_input = dataclasses.replace(state, model=FitOnlyModel())
-    fitted = fit_input.fit_gmm_directions(
-        num_iterations=5,
-        iso_prob=0.01,
-    )
-    fitted = dataclasses.replace(fitted, model=model)
-    assert bool(fitted.sampler_data.enabled)
-    assert fitted.sampler_data.centres.shape[0] == 1
-    assert int(fitted.sampler_data.num_samples) == int(fitted.num_samples)
-    assert bool(jnp.all(jnp.isfinite(fitted.sampler_data.log_L_at_mean)))
-
-    isotropic = fitted.iso_directions()
-    assert not bool(isotropic.sampler_data.enabled)
-    restored = isotropic.gmm_directions()
-    assert bool(restored.sampler_data.enabled)
-    np.testing.assert_array_equal(
-        restored.sampler_data.mixture.centres,
-        fitted.sampler_data.mixture.centres,
-    )
-
-    def final_goal(current):
-        return bool(current.expected_log_Z_uncert < 0.1)
-
-    completed = ns.resume_until_goal(
-        restored,
-        final_goal,
-        depth_cond=DepthCondition(),
-    )
-    assert float(completed.expected_log_Z_uncert) < 0.1
-    assert int(completed.num_samples) > int(fitted.num_samples)
-    assert int(completed.sampler_data.num_directions) > 0
-
-    centre = jnp.asarray([0.3, 0.7])
-    scale = 25.0
-    root_scale = jnp.sqrt(scale)
-    integral = 0.5 * jnp.sqrt(jnp.pi / scale) * (
-        jax.scipy.special.erf(root_scale * (1.0 - centre))
-        + jax.scipy.special.erf(root_scale * centre)
-    )
-    log_Z = float(jnp.sum(jnp.log(integral)))
-    # The staged direction change must preserve the evidence calculation at
-    # the precision claimed by the resumed state, not merely finish the run.
-    evidence_error = abs(float(completed.expected_log_Z_mean) - log_Z)
-    assert evidence_error < 3.0 * float(completed.expected_log_Z_uncert)
-
-
+@pytest.mark.requirement("REQ-006", "REQ-217")
 def test_public_scientific_data_objects_are_frozen_and_slotted():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=3,
         initial_capacity=3,
         sampler=DeterministicSampler(),
     )
     state = ns.initialise(jax.random.PRNGKey(4))
-    sampler_data = empty_sampler_data(num_components=1, dimension=1)
 
     # NestedSampler is mutable configuration whose dependent defaults are
     # normalised with ordinary typed assignments during construction. The
@@ -2545,26 +2461,26 @@ def test_public_scientific_data_objects_are_frozen_and_slotted():
     assert type(state.samples).__slots__
     with pytest.raises(dataclasses.FrozenInstanceError):
         state.samples.out_degree = None
-    assert type(sampler_data).__slots__
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        sampler_data.centres = None
 
 
+@pytest.mark.requirement("REQ-026", "REQ-063", "REQ-064")
 def test_parallel_replacement_delegates_batching_without_sequential_map():
     depth_source = inspect.getsource(depth)
     sampler_source = inspect.getsource(constrained_sampler)
     assert "sample_request(" in depth_source
-    assert "_continue_slice_chains(" in sampler_source
+    assert "run_chains(" in sampler_source
     assert "jax.lax.map(" not in depth_source
     assert "jax.lax.map(" not in sampler_source
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-110", "REQ-191")
 def test_retained_phantoms_are_generated_chain_prefix():
     chain = jnp.asarray([10.0, 20.0, 30.0, 40.0])
     retained = _take_phantom_prefix(chain, 2)
     np.testing.assert_array_equal(np.asarray(retained), [10.0, 20.0])
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-122")
 @pytest.mark.parametrize("collect", [False, True])
 @pytest.mark.parametrize("low_level_count", [0, 2, 9])
 def test_nested_sampler_resolves_and_preserves_phantom_capacity(collect, low_level_count):
@@ -2586,12 +2502,12 @@ def test_nested_sampler_resolves_and_preserves_phantom_capacity(collect, low_lev
     assert restored_state.samples.phantom_samples.log_L.shape[1] == expected
 
 
+@pytest.mark.requirement("REQ-009", "REQ-109", "REQ-110", "REQ-190", "REQ-203")
 def test_additional_retained_phantoms_leave_classic_run_invariant():
     model = TwoDimensionalModel()
     common = {
         "model": model,
         "root_allocation_degree": 4,
-        "replacement_width": 2,
         "max_samples": 6,
         "initial_capacity": 6,
         "depth_condition": DepthCondition(),

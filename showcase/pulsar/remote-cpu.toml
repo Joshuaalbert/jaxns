@@ -1,0 +1,19 @@
+[runtime]
+stack_id = "pulsar"
+node_id = "remote-cpu"
+log_dir = "raw/logs"
+runtime_dir = "raw/run"
+task_timeout_s = 1200
+startup_timeout_s = 170
+heartbeat_interval_s = 2
+missed_heartbeats = 12
+
+[network]
+# Replace this placeholder with the coordinator on your trusted network.
+coordinator = "tcp://coordinator.example.org:5555"
+
+[[workers]]
+platform = "cpu"
+device = 0
+batch_size = 1
+likelihood_batch_size = 1

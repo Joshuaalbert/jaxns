@@ -56,6 +56,7 @@ def _logsumexp(x: np.ndarray, axis: int) -> np.ndarray:
     )
 
 
+@pytest.mark.requirement("REQ-001", "REQ-112", "REQ-180")
 def test_dirichlet_concentrations_use_plateau_epsilon_policy() -> None:
     blocks = ShrinkageBlockFixture(
         log_L_blocks=np.log(np.array([2.0, 5.0])),
@@ -96,6 +97,7 @@ def test_dirichlet_concentrations_use_plateau_epsilon_policy() -> None:
     )
 
 
+@pytest.mark.requirement("REQ-176")
 def test_dirichlet_concentrations_reject_K_g_less_than_m_g() -> None:
     blocks = ShrinkageBlockFixture(
         log_L_blocks=np.array([1.0]),
@@ -108,6 +110,7 @@ def test_dirichlet_concentrations_reject_K_g_less_than_m_g() -> None:
         classic_dirichlet_concentrations(blocks.to_block_state())
 
 
+@pytest.mark.requirement("REQ-177", "REQ-182", "REQ-185")
 def test_sample_evidence_uses_strict_endpoint_recurrence() -> None:
     blocks = ShrinkageBlockFixture(
         log_L_blocks=np.log(np.array([2.0, 5.0, 7.0])),
@@ -152,6 +155,7 @@ def test_sample_evidence_uses_strict_endpoint_recurrence() -> None:
     )
 
 
+@pytest.mark.requirement("REQ-001", "REQ-187", "REQ-188")
 def test_mc_linear_evidence_moments_match_deterministic_expectations() -> None:
     """Check MC error against an explicit standard-error criterion."""
     block_state = ShrinkageBlockFixture(
@@ -182,6 +186,7 @@ def test_mc_linear_evidence_moments_match_deterministic_expectations() -> None:
     assert abs(np.mean(z_samples ** 2) - expected_z2) <= 5.0 * z2_standard_error
 
 
+@pytest.mark.requirement("REQ-112", "REQ-181")
 def test_posterior_weights_split_plateau_equality_atom_mass() -> None:
     blocks = ShrinkageBlockFixture(
         log_L_blocks=np.log(np.array([5.0, 7.0])),
@@ -229,6 +234,7 @@ def test_posterior_weights_split_plateau_equality_atom_mass() -> None:
     assert expected_sample_weights[0] == expected_sample_weights[2]
 
 
+@pytest.mark.requirement("REQ-187")
 def test_no_phantom_evidence_uses_canonical_plateau_blocks() -> None:
     log_l = np.log(np.array([2.0, 3.0, 3.0, 5.0]))
     evidence = sample_evidence(
@@ -262,6 +268,7 @@ def test_no_phantom_evidence_uses_canonical_plateau_blocks() -> None:
     assert np.asarray(evidence.log_Z_samples).shape == (4,)
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083")
 def test_public_evidence_rejects_invalid_plateau_capacity() -> None:
     with pytest.raises(ValueError, match="K_g|m_g|incoming|plateau"):
         sample_evidence(
@@ -276,6 +283,7 @@ def test_public_evidence_rejects_invalid_plateau_capacity() -> None:
         )
 
 
+@pytest.mark.requirement("REQ-017", "REQ-083")
 def test_public_evidence_rejects_plateau_when_first_K_too_small() -> None:
     with pytest.raises(ValueError, match="K_g|m_g|incoming|plateau"):
         sample_evidence(
@@ -290,9 +298,14 @@ def test_public_evidence_rejects_plateau_when_first_K_too_small() -> None:
         )
 
 
+@pytest.mark.requirement("REQ-015")
 def test_no_phantom_evidence_uses_supplied_block_incoming_K() -> None:
+    # A plateau is defined by identical stored likelihoods, including its
+    # representative. Computing its label with a second math library can
+    # create a distinct contour one floating-point value away.
+    log_l = jnp.log(jnp.asarray([3.0, 3.0]))
     block_state = BlockState(
-        log_L_blocks=jnp.asarray([np.log(3.0), jnp.inf]),
+        log_L_blocks=jnp.stack((log_l[1], jnp.inf)),
         block_first_idx=jnp.asarray([1, -1], dtype=jnp.int32),
         block_size=jnp.asarray([2, 0], dtype=jnp.int32),
         incoming_K=jnp.asarray([2, 0], dtype=jnp.int32),
@@ -310,7 +323,7 @@ def test_no_phantom_evidence_uses_supplied_block_incoming_K() -> None:
     evidence = sample_evidence(
         key=random.PRNGKey(23),
         log_L_constraints=jnp.full((2,), -jnp.inf),
-        log_L_classic=jnp.log(jnp.asarray([3.0, 3.0])),
+        log_L_classic=log_l,
         K_classic=jnp.asarray([1, 1], dtype=jnp.int32),
         valid_phantom=jnp.zeros((2,), dtype=jnp.bool_),
         log_L_phantom=jnp.zeros((2, 0)),
@@ -418,6 +431,7 @@ def _probability_matrix(samples) -> np.ndarray:
     )
 
 
+@pytest.mark.requirement("REQ-001", "REQ-115")
 def test_public_phantom_eval_sample_evidence_uses_gamma_conditioning_when_gate_active():
     (
         log_L_constraints,
@@ -481,6 +495,7 @@ def test_public_phantom_eval_sample_evidence_uses_gamma_conditioning_when_gate_a
     )
 
 
+@pytest.mark.requirement("REQ-116")
 def test_public_sample_evidence_preserves_means_and_inflates_correlated_cluster_variance():
     (
         log_L_constraints,
@@ -571,6 +586,7 @@ def test_public_sample_evidence_preserves_means_and_inflates_correlated_cluster_
     assert correlated_variance[2] > 1.5 * singleton_variance[2]
 
 
+@pytest.mark.requirement("REQ-112", "REQ-180")
 def test_gamma_weighted_helper_keeps_plateau_equality_and_open_interval_separate() -> None:
     helper = _require_callable("gamma_weighted_phantom_probabilities_from_draws")
     block_state = ShrinkageBlockFixture(
@@ -602,6 +618,7 @@ def test_gamma_weighted_helper_keeps_plateau_equality_and_open_interval_separate
     np.testing.assert_allclose(np.asarray(draw.phantom_add_lt), [14.0])
 
 
+@pytest.mark.requirement("REQ-111", "REQ-179", "REQ-199")
 def test_gamma_weighted_helper_keeps_singleton_block_two_class() -> None:
     helper = _require_callable("gamma_weighted_phantom_probabilities_from_draws")
     block_state = ShrinkageBlockFixture(
@@ -633,6 +650,7 @@ def test_gamma_weighted_helper_keeps_singleton_block_two_class() -> None:
     np.testing.assert_allclose(np.asarray(draw.phantom_add_lt), [21.0])
 
 
+@pytest.mark.requirement("REQ-201")
 def test_gamma_weighted_helper_inactive_gate_ignores_phantom_counts_exactly() -> None:
     helper = _require_callable("gamma_weighted_phantom_probabilities_from_draws")
     block_state = ShrinkageBlockFixture(
@@ -667,6 +685,7 @@ def test_gamma_weighted_helper_inactive_gate_ignores_phantom_counts_exactly() ->
     )
 
 
+@pytest.mark.requirement("REQ-115", "REQ-200")
 def test_phantom_gate_rejects_zero_participation_when_threshold_is_zero() -> None:
     gate_fn = _require_callable("compute_phantom_gate_active")
 
@@ -678,6 +697,7 @@ def test_phantom_gate_rejects_zero_participation_when_threshold_is_zero() -> Non
     )
 
 
+@pytest.mark.requirement("REQ-114", "REQ-230")
 def test_sample_evidence_no_phantom_path_does_not_require_old_rho_diagnostics() -> None:
     evidence = sample_evidence(
         key=random.PRNGKey(31),

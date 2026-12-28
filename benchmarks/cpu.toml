@@ -1,0 +1,14 @@
+# Start with JAX_NUM_CPU_DEVICES=2 so both logical devices are available.
+[runtime]
+stack_id = "benchmark-cpu"
+
+[network]
+port = 5555
+
+[[workers]]
+platform = "cpu"
+device = 0
+
+[[workers]]
+platform = "cpu"
+device = 1

@@ -2,6 +2,7 @@ import dataclasses
 
 import jax
 import numpy as np
+import pytest
 from jax import numpy as jnp
 from jax import random
 from tensorflow_probability.substrates import jax as tfp
@@ -19,6 +20,7 @@ from jaxns.random_utils import resample
 tfpd = tfp.distributions
 
 
+@pytest.mark.requirement("REQ-258")
 def test_resample():
     x = random.normal(key=random.PRNGKey(0), shape=(50,))
     logits = -jnp.ones(50)
@@ -26,6 +28,7 @@ def test_resample():
     assert jnp.all(resample(random.PRNGKey(0), samples, logits)['x'] == resample(random.PRNGKey(0), x, logits))
 
 
+@pytest.mark.requirement("REQ-260")
 def test_weighted_percentile():
     # Test the weighted percentile function
     samples = np.asarray([1, 2, 3, 4, 5])
@@ -34,6 +37,7 @@ def test_weighted_percentile():
     assert np.allclose(_weighted_percentile(samples, log_weights, percentiles), 3.0)
 
 
+@pytest.mark.requirement("REQ-261")
 def test_bruteforce_utilities_preserve_model_unit_dtypes():
     def prior_model():
         x = Prior(
@@ -64,6 +68,7 @@ def test_bruteforce_utilities_preserve_model_unit_dtypes():
     assert jnp.all(jnp.isfinite(weights.log_abs_val))
 
 
+@pytest.mark.requirement("REQ-261")
 def test_bruteforce_evidence_assigns_unit_volume_to_constant_likelihood():
     """A regular U-space grid must integrate the unit likelihood to one."""
 
@@ -85,6 +90,7 @@ def test_bruteforce_evidence_assigns_unit_volume_to_constant_likelihood():
     np.testing.assert_allclose(log_evidence, 0.0, atol=1e-8)
 
 
+@pytest.mark.requirement("REQ-261")
 def test_bruteforce_reference_vectorisation_matches_memory_bounded_batches():
     """The fast default and explicitly bounded reference paths must agree."""
 
@@ -131,6 +137,7 @@ class MockPyTree171(PureDataclassPytree):
 MockPyTree171.register_pytree()
 
 
+@pytest.mark.requirement("REQ-019")
 def test_gh171(tmp_path):
     pytree = MockPyTree171(jnp.array([1., 2., 3.]))
     filename = str(tmp_path / "results.pkl")

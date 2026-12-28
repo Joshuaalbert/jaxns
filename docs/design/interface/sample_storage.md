@@ -11,7 +11,10 @@ batch plus 64 replacement batches and grows geometrically to that finite
 ceiling. An explicitly smaller maximum clamps the initial allocation. The
 runner retains the requested settings. Model-dependent defaults resolve from
 the run inputs at initialization. The state's array shape shows its current
-physical capacity.
+physical capacity. If the next full replacement batch would exceed that
+capacity, the runner grows the buffers before drawing the batch. All lanes
+then receive the same random keys they would have used in a preallocated
+run. A finite `max_samples` can still end the run with a partial batch.
 
 ```python
 sampler = NestedSampler(
