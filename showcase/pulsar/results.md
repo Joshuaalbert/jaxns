@@ -28,7 +28,7 @@ distributed worker. It also made fewer calls. Scheduling, seeds, allocation
 rounds and compilation cache state varied, so the time ratio alone cannot
 isolate hardware scaling. Use paired replicates and report both calls/s and
 time to goal when comparing changes. For fixed-work timing see the
-[regression suites](../README.md#regression-suites).
+[regression suites](../../benchmarks/README.md).
 
 ## Where the work went
 

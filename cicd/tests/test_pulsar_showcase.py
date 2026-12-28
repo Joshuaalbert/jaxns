@@ -12,14 +12,15 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from benchmarks.pulsar import analyse, check, prepare, run, viewer
-from benchmarks.pulsar.analyse import select
-from benchmarks.pulsar.check import estimate, residual
-from benchmarks.pulsar.integrate import solve, start
-from benchmarks.pulsar.model import log_likelihood, prior_model
-from benchmarks.pulsar.reference import derivatives
-from benchmarks.pulsar.run import usage
-from benchmarks.pulsar.system import (
+from jaxns.model import Model
+from showcase.pulsar import analyse, check, prepare, run, viewer
+from showcase.pulsar.analyse import select
+from showcase.pulsar.check import estimate, residual
+from showcase.pulsar.integrate import solve, start
+from showcase.pulsar.model import log_likelihood, prior_model
+from showcase.pulsar.reference import derivatives
+from showcase.pulsar.run import usage
+from showcase.pulsar.system import (
     BASE,
     CENT,
     DIM,
@@ -32,18 +33,17 @@ from benchmarks.pulsar.system import (
     F,
     convert,
 )
-from benchmarks.pulsar.timing import (
+from showcase.pulsar.timing import (
     Campaign,
     approximate,
     direct_log_likelihood,
     load,
     predict,
 )
-from benchmarks.pulsar.viewer import physical, quant
-from jaxns.model import Model
+from showcase.pulsar.viewer import physical, quant
 
 
-@pytest.mark.requirement("REQ-265", "REQ-145")
+@pytest.mark.requirement("REQ-265")
 @pytest.mark.parametrize("command", [prepare.main, run.main, check.main, analyse.main])
 def test_walkthrough_commands_explain_usage(command, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["example", "--help"])
@@ -59,7 +59,7 @@ def test_three_body_force_matches_differentiated_hamiltonian(tmp_path):
     if compiler is None:
         pytest.skip("This integration check requires a C++17 compiler.")
     lib = tmp_path / "force.so"
-    source = Path(__file__).resolve().parents[2] / "benchmarks/pulsar/force.cpp"
+    source = Path(__file__).resolve().parents[2] / "showcase/pulsar/force.cpp"
     subprocess.run(
         [compiler, "-std=c++17", "-O2", "-shared", "-fPIC", str(source), "-o", str(lib)],
         check=True,

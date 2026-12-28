@@ -6,7 +6,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import logsumexp
 
-from benchmarks.pulsar.system import AMP, FIRST, KDEL, NOISE, TIMES, TRAIN, WIDTH, F, R
+from showcase.pulsar.system import AMP, FIRST, KDEL, NOISE, TIMES, TRAIN, WIDTH, F, R
 
 
 class Campaign(NamedTuple):

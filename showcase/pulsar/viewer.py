@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from benchmarks.pulsar.integrate import solve
-from benchmarks.pulsar.system import DAY, NOISE, TIMES, TRAIN, TRUTH, F, R, convert
+from showcase.pulsar.integrate import solve
+from showcase.pulsar.system import DAY, NOISE, TIMES, TRAIN, TRUTH, F, R, convert
 
 FIELDS = [
     ("NS mass", "M☉", 5),

@@ -11,7 +11,7 @@ import numpy as np
 from scipy.integrate import DOP853
 from scipy.spatial.transform import Rotation
 
-from benchmarks.pulsar.system import SUN, TAU, TIMES, TRAIN, C, G, R, axis, convert
+from showcase.pulsar.system import SUN, TAU, TIMES, TRAIN, C, G, R, axis, convert
 
 # DOP853's 12 stages plus the final combination, without an adaptive controller.
 TABLE = np.ascontiguousarray(np.vstack([DOP853.A, DOP853.B]), dtype=np.float64)
@@ -21,7 +21,7 @@ LIBRARY = Path(__file__).with_name("force.so")
 @lru_cache(maxsize=1)
 def library(path: Path) -> ct.CDLL:
     if not path.exists():
-        raise FileNotFoundError("Build force.so as described in benchmarks/pulsar/README.md")
+        raise FileNotFoundError("Build force.so as described in showcase/pulsar/README.md")
     lib = ct.CDLL(str(path))
     arr = np.ctypeslib.ndpointer(np.float64, flags=("C_CONTIGUOUS", "ALIGNED"))
     lib.solve.argtypes = [arr, arr, arr, arr, ct.c_int, ct.c_double, arr, arr]

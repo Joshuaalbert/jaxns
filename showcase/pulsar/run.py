@@ -11,15 +11,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from benchmarks.pulsar.model import prior_model
-from benchmarks.pulsar.system import DIM
-from benchmarks.pulsar.timing import load
 from jaxns.constrained_sampler import ReflectionSampler
 from jaxns.core import NestedSampler
 from jaxns.distributed_core import DistributedNestedSampler
 from jaxns.model import Model
 from jaxns.runtime.config import load_runtime_config
 from jaxns.state import State
+from showcase.pulsar.model import prior_model
+from showcase.pulsar.system import DIM
+from showcase.pulsar.timing import load
 
 
 def snapshot(config: Path) -> dict:

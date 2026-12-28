@@ -10,9 +10,9 @@ from scipy.optimize import least_squares
 from scipy.special import logsumexp, ndtri
 from scipy.stats import qmc
 
-from benchmarks.pulsar.integrate import response
-from benchmarks.pulsar.system import CENT, DIM, ERRORS, FIRST, SCALE, TRAIN
-from benchmarks.pulsar.timing import (
+from showcase.pulsar.integrate import response
+from showcase.pulsar.system import CENT, DIM, ERRORS, FIRST, SCALE, TRAIN
+from showcase.pulsar.timing import (
     Campaign,
     approximate,
     direct_log_likelihood,

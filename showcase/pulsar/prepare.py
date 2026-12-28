@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from benchmarks.pulsar.integrate import response
-from benchmarks.pulsar.system import (
+from showcase.pulsar.integrate import response
+from showcase.pulsar.system import (
     CENT,
     DIM,
     ERRORS,
@@ -19,7 +19,7 @@ from benchmarks.pulsar.system import (
     TRAIN,
     TRUTH,
 )
-from benchmarks.pulsar.timing import Campaign, approximate, predict
+from showcase.pulsar.timing import Campaign, approximate, predict
 
 
 def simulate() -> tuple[np.ndarray, np.ndarray]:

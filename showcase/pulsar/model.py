@@ -4,7 +4,8 @@ import jax
 import jax.numpy as jnp
 from tensorflow_probability.substrates.jax import distributions as tfd
 
-from benchmarks.pulsar.system import (
+from jaxns.priors import Prior
+from showcase.pulsar.system import (
     AMP,
     CENT,
     DIM,
@@ -17,8 +18,7 @@ from benchmarks.pulsar.system import (
     WIDTH,
     F,
 )
-from benchmarks.pulsar.timing import Campaign
-from jaxns.priors import Prior
+from showcase.pulsar.timing import Campaign
 
 
 def log_likelihood(w: jax.Array, data: Campaign) -> jax.Array:

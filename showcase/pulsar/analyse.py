@@ -8,10 +8,10 @@ from pathlib import Path
 import numpy as np
 from scipy.special import logsumexp
 
-from benchmarks.pulsar.integrate import response
-from benchmarks.pulsar.system import CENT, SCALE, TIMES, TRAIN
-from benchmarks.pulsar.timing import direct_log_likelihood, predict
-from benchmarks.pulsar.viewer import export
+from showcase.pulsar.integrate import response
+from showcase.pulsar.system import CENT, SCALE, TIMES, TRAIN
+from showcase.pulsar.timing import direct_log_likelihood, predict
+from showcase.pulsar.viewer import export
 
 
 def replay(

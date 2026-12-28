@@ -1,15 +1,5 @@
 # JAXNS performance benchmarks
 
-## Multi-node walkthrough
-
-**[Infer a spinning black hole's mass and spin from pulsar timing](pulsar/README.md)**
-is the main distributed experiment. Run the same 29-dimensional fit on a heterogeneous
-cluster and one device, inspect worker time and throughput, then test predictions on
-a later observing campaign. The walkthrough includes measured results, an independent
-evidence check and an interactive viewer.
-
-## Regression suites
-
 Compare changes to the sampler and runners on three challenging 18D targets
 with inexpensive analytic likelihoods. Both the accuracy and timing suites
 run the four combinations of `uniform` and `evidence_improving` with the
@@ -21,6 +11,7 @@ whitening for slice sampling, online step adaptation for reflection sampling,
 See the [CPU baseline](baseline.md) and [historical studies](history.md).
 The [models](problems.py), [runner](run.py) and [report](report.py) are
 separate so that a user can reuse just the sampling example.
+For a complete science application, see the [pulsar timing showcase](../showcase/pulsar/README.md).
 
 ## A single run
 

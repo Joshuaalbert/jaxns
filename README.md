@@ -169,7 +169,7 @@ The [benchmark examples](benchmarks/README.md) compare these defaults on
 curved and multimodal likelihoods and show how to time a local or distributed run.
 
 For a full multi-node experiment, [time a pulsar binary orbiting a spinning black
-hole](benchmarks/pulsar/README.md). Fit 29 parameters across GPU and CPU workers,
+hole](showcase/pulsar/README.md). Fit 29 parameters across GPU and CPU workers,
 check the evidence independently, then explore the orbits and posterior in a browser.
 
 ```python

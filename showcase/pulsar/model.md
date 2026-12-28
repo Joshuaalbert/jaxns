@@ -74,7 +74,7 @@ pulse clock only. Geometric spin angular momenta scale as $a^2$.
 [force.cpp](force.cpp) evaluates the analytical derivatives and integrates
 forward and backward from the initial epoch with the 12-stage eighth-order
 DOP853 formula. Each interval is subdivided to bound the step size. The
-[unit test](../../cicd/tests/test_pulsar_benchmark.py) compares the forces
+[unit test](../../cicd/tests/test_pulsar_showcase.py) compares the forces
 with automatic differentiation of the Hamiltonian. This weak-field example
 omits higher post-Newtonian orders, radiation reaction, spin–spin coupling,
 finite-size effects and gravitational lensing.
