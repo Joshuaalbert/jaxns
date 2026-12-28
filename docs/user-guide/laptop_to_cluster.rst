@@ -160,9 +160,28 @@ coordinator's reachable hostname and a unique ``node_id``:
 
 There is one worker process for each listed device. Use device indices visible
 inside the node's allocation, starting at zero for each platform. Add or remove
-GPU entries to match the resources you have allocated. ``batch_size`` is the
-maximum number of chains a worker can process together. It controls execution
-width, not the scientific allocation target.
+GPU entries to match the resources you have allocated. Worker settings are
+independent of the scientific allocation target.
+
+* ``batch_size`` limits the number of resident chains on that worker.
+* ``likelihood_batch_size`` limits simultaneous model inputs, including
+  root evaluations, gradients and exact Hessians. If only one of the two
+  sizes is given it sets both limits. Both default to one.
+
+For example, a worker with ``batch_size = 8`` and
+``likelihood_batch_size = 4`` can keep eight chains in progress and
+evaluate up to four proposals at a time. A wide worker can exchange
+completed chains for new ones while unfinished chains keep their keys,
+brackets and histories on device. Each exchange takes one round trip.
+A competing session or a change of direction context can cause the worker
+to finish the remaining chains before switching. Custom samplers without
+continuations return complete groups.
+
+The runner submits reservations ahead of demand, bounded by the seed
+selection window. It commits deterministic task-ID prefixes. Slow tasks can
+delay publication of later results. A lost worker restarts its unfinished
+tasks using the same requests. Finished tasks remain replayable until
+acknowledged. Use matching protocol versions on all nodes.
 
 On that compute node, in an active interactive allocation:
 
@@ -235,6 +254,45 @@ If the coordinator itself must be restarted, stop the worker nodes, restart the
 coordinator and nodes, then rerun ``cluster.py`` to load the saved continuation.
 Automatic sample-buffer growth is also enabled on the cluster, so you do not
 need to choose a final sample count in advance.
+
+Measure where the time goes
+---------------------------
+
+For models with expensive branches in ``jax.lax.cond``, start with
+``likelihood_batch_size = 1``. This keeps the likelihood scalar so only the selected
+branch executes. Larger batches can make both branches run under ``vmap``.
+Workers keep each constrained chain and its retries on the same device.
+Only root likelihoods and whole constrained draws cross the network.
+The runner groups large submissions into messages of at most 1,024 roots
+or 512 constrained draws so routing headers stay small. These transport
+limits leave the number of roots and the worker batch size unchanged.
+
+Take two coordinator ``status`` snapshots around a warmed run on a dedicated
+pool. Subtract the counters from the same worker and lease generation.
+Use matching revisions of the client, coordinator and node processes. Large
+status responses carry the worker list in a separate JSON frame.
+
+* ``partial_results`` counts replies that left chains in progress.
+  ``refilled_lanes`` counts new tasks admitted alongside those chains.
+* ``assignments`` counts worker replies, including partial replies. ``assignment_s`` measures
+  dispatch through receipt on the coordinator's clock.
+* ``elapsed_s`` measures worker service from unpacking through result
+  serialization. It includes ``compile_s`` and ``execution_s``, the latter
+  covering the compiled call through the synchronized host result.
+* ``assignment_s - elapsed_s`` estimates the round trip outside worker
+  service, including transport, messaging overhead and waiting for the
+  event loop. This estimate excludes waiting in the queue before dispatch.
+* The top-level ``coordination_s`` measures active time in the coordinator
+  loop, excluding idle polling. It includes routing, scheduling and worker
+  maintenance. It excludes the scientific client's planning and commits.
+
+These clocks overlap. To estimate utilization, divide summed worker
+``elapsed_s`` by worker count times wall time. A lightly utilized pool
+can indicate limited ready work, variable chain lengths or time spent
+waiting to commit results in task order. Concurrent scientific sessions
+share the pool and all of these counters. The
+`worker cost benchmark <https://github.com/Joshuaalbert/jaxns/blob/develop/benchmarks/worker_cost.md>`_
+compares isolated model calls, whole draws and simultaneous runs.
 
 Move back to local sampling
 ---------------------------

@@ -13,7 +13,8 @@ from jax import random
 
 from jaxns.mixed_precision import mp_policy
 from jaxns.pytree import TreeField
-from jaxns.types import BoolArray, FloatArray, IntArray, PRNGKey, UType
+from jaxns.sampling.evaluation import SCALAR, EvaluationBatch
+from jaxns.types import FloatArray, IntArray, PRNGKey, UType
 
 
 @partial(jax.jit, inline=True)
@@ -31,10 +32,26 @@ def _sample_direction(key: PRNGKey, u0: TreeField[UType]) -> TreeField[UType]:
     ndim = u0.ndim()
     if ndim == 1:
         return u0.ones_like()
-    direction = u0.random_normal_like(key)
-    eps = jnp.asarray(1e-6, direction.norm().dtype)
-    norm = jnp.maximum(eps, direction.norm())
-    return direction / norm
+
+    # Keep the cube's random stream. A float32 inverse error function can
+    # round differently across JAX versions before we even take the norm.
+    # Compute the Gaussian transform and normalization in measure precision
+    # and round only the final unit vector back to the coordinate dtype.
+    def gaussian(k: PRNGKey, x: jax.Array) -> jax.Array:
+        if x.dtype == mp_policy.measure_dtype:
+            return random.normal(k, x.shape, dtype=x.dtype)
+        # The open interval keeps erf_inv finite even for an all-zero draw.
+        low = jnp.nextafter(jnp.asarray(-1, x.dtype), jnp.asarray(0, x.dtype))
+        u = random.uniform(k, x.shape, dtype=x.dtype, minval=low, maxval=1)
+        return jnp.sqrt(2.0) * jax.lax.erf_inv(u.astype(mp_policy.measure_dtype))
+
+    leaves, structure = jax.tree.flatten(u0)
+    keys = random.split(key, len(leaves))
+    direction = jax.tree.unflatten(
+        structure, [gaussian(k, x) for k, x in zip(keys, leaves, strict=True)],
+    )
+    norm = jnp.maximum(1e-6, direction.norm())
+    return jax.tree.map(lambda d, x: (d / norm).astype(x.dtype), direction, u0)
 
 
 def _periodic_tree(
@@ -207,133 +224,92 @@ def _shrink_interval(t: FloatArray, left: FloatArray, right: FloatArray) -> tupl
     return left, right
 
 
+class Chord(NamedTuple):
+    """One unevaluated proposal with its bracket and retry stream."""
+
+    key: PRNGKey
+    left: FloatArray
+    right: FloatArray
+    t: FloatArray
+    point: TreeField[UType]
+    offset: TreeField[UType] | None
+
+
+def start_chord(
+    key: PRNGKey, anchor: TreeField[UType], direction: TreeField[UType],
+    periodic: tuple[bool, ...],
+) -> Chord:
+    """Draw the first point from a full chord in one fixed chart."""
+    chart_key, run_key, t_key, _, _ = _slice_keys(key, periodic)
+    offset = None
+    if periodic:
+        anchor, offset = _open_chart(chart_key, anchor, periodic)
+    left, right = _slice_bounds(anchor, direction)
+    point, t = _pick_point_in_interval(t_key, anchor, direction, left, right)
+    if periodic:
+        point = _close_chart(point, offset, periodic)
+    return Chord(run_key, left, right, t, point, offset)
+
+
+def retry_chord(
+    chord: Chord, anchor: TreeField[UType], direction: TreeField[UType],
+    periodic: tuple[bool, ...],
+) -> Chord:
+    """Shrink against the rejected point and prepare the next trial."""
+    # Reuse the seam for the whole bracket, including every rejection.
+    key, t_key = random.split(chord.key)
+    left, right = _shrink_interval(chord.t, chord.left, chord.right)
+    if periodic:
+        anchor = _to_chart(anchor, chord.offset, periodic)
+    point, t = _pick_point_in_interval(t_key, anchor, direction, left, right)
+    if periodic:
+        point = _close_chart(point, chord.offset, periodic)
+    return Chord(key, left, right, t, point, chord.offset)
+
+
 def _new_proposal(
-        key: PRNGKey,
-        U0: TreeField[UType],
-        direction: TreeField[UType],
-        log_L_constraint: FloatArray,
-        log_likelihood_fn: Callable[[UType], FloatArray],
-        periodic: tuple[bool, ...] = (),
-) -> tuple[
-    TreeField[UType],
-    FloatArray,
-    IntArray,
-]:
-    """
-    Sample from a slice about a seed point.
+    key: PRNGKey,
+    U0: TreeField[UType],
+    direction: TreeField[UType],
+    log_L_constraint: FloatArray,
+    log_likelihood_fn: Callable[[UType], FloatArray],
+    periodic: tuple[bool, ...] = (),
+    *,
+    batch: EvaluationBatch = SCALAR,
+) -> tuple[TreeField[UType], FloatArray, IntArray]:
+    """Complete one chord, scheduling only the still-rejected proposals."""
 
-    Args:
-        key: PRNG key
-        direction: the direction to sample along
-        log_L_constraint: the constraint to sample within
-        log_likelihood_fn: the log-likelihood function
+    @batch.per_chain
+    def start(key, anchor, direction):
+        return start_chord(key, anchor, direction, periodic)
 
-    Returns:
-        point_U: the new sample
-        log_L: the log-likelihood of the new sample
-        num_likelihood_evaluations: the number of likelihood evaluations performed
-    """
-
-    class Carry(NamedTuple):
-        key: PRNGKey
-        direction: TreeField[UType]
-        left: FloatArray
-        right: FloatArray
-        t: FloatArray
-        point_U: TreeField[UType]
-        log_L: FloatArray
-        num_likelihood_evaluations: IntArray
-
-    def cond(carry: Carry) -> BoolArray:
-        satisfaction = carry.log_L > log_L_constraint
-        return jnp.bitwise_not(satisfaction)
-
-    def body(carry: Carry) -> Carry:
-        key, t_key = random.split(carry.key, 2)
-        left, right = _shrink_interval(
-            t=carry.t,
-            left=carry.left,
-            right=carry.right,
-        )
-        point_U, t = _pick_point_in_interval(
-            key=t_key,
-            point_U0=U0,
-            direction=carry.direction,
-            left=left,
-            right=right
-        )
-        log_L = log_likelihood_fn(point_U.tree).astype(log_L_constraint.dtype)
-        num_likelihood_evaluations = carry.num_likelihood_evaluations + jnp.ones_like(carry.num_likelihood_evaluations)
-        return Carry(
-            key=key,
-            t=t,
-            left=left,
-            right=right,
-            point_U=point_U,
-            log_L=log_L,
-            num_likelihood_evaluations=num_likelihood_evaluations,
-            direction=carry.direction
+    @batch.per_chain
+    def advance(chord, anchor, direction, rejected):
+        return jax.lax.cond(
+            rejected, lambda: retry_chord(chord, anchor, direction, periodic), lambda: chord,
         )
 
-    # Chose the direction to go
-    num_likelihood_evaluations = jnp.full((), 0, mp_policy.count_dtype)
+    def evaluate(u):
+        return log_likelihood_fn(u).astype(log_L_constraint.dtype)
 
-    chart_key, run_key, t_key, _, _ = _slice_keys(
-        key,
-        periodic,
-    )
-    chart_offset = None
-    if periodic:
-        # Perfect bracketing remains finite because it runs in a randomly cut
-        # cube chart. Likelihoods and retained samples always use canonical U.
-        U0, chart_offset = _open_chart(chart_key, U0, periodic)
-        canonical_log_likelihood_fn = log_likelihood_fn
+    def test(chord, values, calls, ready):
+        result = batch.evaluate(evaluate, chord.point.tree, values, ready)
+        values = jnp.where(ready, result, values)
+        calls = calls + ready.astype(mp_policy.count_dtype)
+        rejected = ready & ~(values > log_L_constraint)
+        return chord, values, calls, rejected
 
-        def log_likelihood_fn(value):
-            canonical = _close_chart(
-                TreeField(value),
-                chart_offset,
-                periodic,
-            )
-            return canonical_log_likelihood_fn(canonical.tree)
+    def retry(state):
+        chord, values, calls, rejected = state
+        chord = advance(chord, U0, direction, rejected)
+        return test(chord, values, calls, rejected)
 
-    (left_bound, right_bound) = _slice_bounds(
-        point_U0=U0,
-        direction=direction
+    ready = jnp.asarray(True) if batch.valid is None else batch.valid
+    initial = test(
+        start(key, U0, direction),
+        jnp.full_like(log_L_constraint, -jnp.inf),
+        jnp.zeros_like(log_L_constraint, dtype=mp_policy.count_dtype),
+        ready,
     )
-    left, right = left_bound, right_bound
-
-    point_U, t = _pick_point_in_interval(
-        key=t_key,
-        point_U0=U0,
-        direction=direction,
-        left=left,
-        right=right
-    )
-    log_L = log_likelihood_fn(point_U.tree).astype(log_L_constraint.dtype)
-    num_likelihood_evaluations += jnp.ones_like(num_likelihood_evaluations)
-    init_carry = Carry(
-        key=run_key,
-        direction=direction,
-        left=left,
-        right=right,
-        t=t,
-        point_U=point_U,
-        log_L=log_L,
-        num_likelihood_evaluations=num_likelihood_evaluations
-    )
-
-    carry = jax.lax.while_loop(
-        cond_fun=cond,
-        body_fun=body,
-        init_val=init_carry
-    )
-
-    point_U = carry.point_U
-    if periodic:
-        point_U = _close_chart(point_U, chart_offset, periodic)
-    return (
-        point_U,
-        carry.log_L,
-        carry.num_likelihood_evaluations,
-    )
+    chord, values, calls, _ = jax.lax.while_loop(lambda state: jnp.any(state[-1]), retry, initial)
+    return chord.point, values, calls

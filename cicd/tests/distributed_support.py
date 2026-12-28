@@ -5,6 +5,7 @@ import time
 
 import jax
 import jax.numpy as jnp
+from jax.typing import DTypeLike
 from tensorflow_probability.substrates import jax as tfp
 
 from jaxns.model import Model
@@ -121,8 +122,8 @@ def periodic_prior_model():
     return 12.0 * jnp.cos(angle + jnp.pi - 0.03)
 
 
-def make_periodic_model() -> Model:
-    return Model(prior_model=periodic_prior_model)
+def make_periodic_model(*, base_dtype: DTypeLike = jnp.float32) -> Model:
+    return Model(prior_model=periodic_prior_model, base_dtype=base_dtype)
 
 
 ToyModel.register_pytree()

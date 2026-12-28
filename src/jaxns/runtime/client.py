@@ -34,6 +34,7 @@ from jaxns.runtime.protocol import (
     STATUS,
     TASK,
     decode_header,
+    decode_status,
     encode_header,
 )
 
@@ -264,12 +265,17 @@ class SupervisorClient:
                     "Distributed tasks are scalar logical threads; worker-local "
                     "batch_size controls vmap grouping."
                 )
+            if not request.valid[0]:
+                raise ValueError("An inactive lane cannot be submitted as a worker task.")
             task_ids.append(task_id)
             # A worker shares frozen factors or a peak across the batch.
             # Each lane keeps its own seed and selects its factor by seed ID.
-            groups.append(SAMPLE if request.directions is None else hashlib.sha256(
+            # Sentinel children are direct prior draws. Never interleave
+            # them with resumable constrained chains in a worker slot.
+            group = SAMPLE if request.directions is None else hashlib.sha256(
                 pickle.dumps(request.directions, protocol=pickle.HIGHEST_PROTOCOL),
-            ).hexdigest())
+            ).hexdigest()
+            groups.append(("prior-" if request.from_root[0] else "") + group)
             payloads.append(pickle.dumps(
                 request,
                 protocol=pickle.HIGHEST_PROTOCOL,
@@ -419,6 +425,9 @@ class SupervisorClient:
                 raise RuntimeError(
                     f"Expected {command!r}, received {observed!r}."
                 )
+            if command == STATUS:
+                payload, = payloads
+                return decode_status(header, payload)
             return header
 
     def _receive_until(

@@ -54,19 +54,30 @@ from jaxns.runtime.node import NodeSupervisor, NodeWorker
 from jaxns.runtime.protocol import (
     ACK,
     CAPACITY,
+    EVALUATE,
     MAX_HEADER_BYTES,
     NODE_HEARTBEAT,
     NODE_HEARTBEAT_ACK,
     NODE_RESTARTED,
+    NODE_STATUS,
     PROTOCOL_VERSION,
     SAMPLE,
+    STATUS,
     decode_header,
+    decode_status,
+    encode_header,
+    encode_status,
 )
 from jaxns.runtime.session import WorkerSession
-from jaxns.runtime.worker import _fence_process
+from jaxns.runtime.worker import (
+    _combine_likelihood_requests,
+    _combine_requests,
+    _fence_process,
+)
 from jaxns.samples import SeedPoint
 from jaxns.sampling.protocol import (
     ConstrainedSampleRequest,
+    LikelihoodRequest,
 )
 from jaxns.state import State
 
@@ -297,6 +308,23 @@ def test_config_expands_workers_and_fingerprints_resolved_behavior(tmp_path):
 
     with pytest.raises(ValueError, match="header exceeds"):
         decode_header(b" " * (MAX_HEADER_BYTES + 1))
+
+
+@pytest.mark.requirement("REQ-028", "REQ-032", "REQ-056")
+@pytest.mark.parametrize("command", [STATUS, NODE_STATUS])
+def test_large_worker_status_keeps_bounded_headers_and_round_trips(command):
+    workers = [{"name": f"cpu-{i}", "execution_s": 0.1, "ready": True} for i in range(2048)]
+    assert len(encode_header(command, workers=workers)) > MAX_HEADER_BYTES
+    for rows in (workers[:3], workers):
+        header, payload = encode_status(command, node_id="node", workers=rows)
+        assert len(header) <= MAX_HEADER_BYTES
+        assert bool(payload) == (len(rows) == len(workers))
+        snapshot = decode_status(decode_header(header), payload)
+        assert snapshot["workers"] == rows
+        assert snapshot["node_id"] == "node"
+        assert "worker_count" not in snapshot
+    with pytest.raises(ValueError, match="worker status"):
+        decode_status(decode_header(header), b"[]")
 
 
 @pytest.mark.requirement("REQ-025", "REQ-026", "REQ-031")
@@ -764,6 +792,56 @@ def test_supervisor_rotates_dispatch_fairly_between_sessions():
     assert selected_second[0].session_id == "second"
 
 
+@pytest.mark.requirement("REQ-033", "REQ-039", "REQ-041", "REQ-042")
+def test_scalar_worker_preserves_host_request_and_canonical_seed_ids():
+    points = np.array([[0.2, 0.8]])
+    request = LikelihoodRequest(points)
+    assert _combine_likelihood_requests([request], LikelihoodRequest, jnp, jax) is request
+    common = {
+        "keys": np.array([[1, 0]], np.uint32), "seed_points": SeedPoint(points, np.zeros(1)),
+        "valid": np.ones(1, bool), "from_root": np.zeros(1, bool), "log_L_constraints": -np.ones(1),
+    }
+    with_id = ConstrainedSampleRequest(**common, seed_ids=np.array([9], dtype=np.int32))
+    without_id = ConstrainedSampleRequest(**common)
+
+    def combine(*tasks):
+        return _combine_requests(tasks, ConstrainedSampleRequest, SeedPoint, jnp, jax)
+
+    assert combine(with_id) is with_id
+    np.testing.assert_array_equal(combine(without_id).seed_ids, [-1])
+    np.testing.assert_array_equal(combine(with_id, without_id).seed_ids, [9, -1])
+
+
+@pytest.mark.requirement("REQ-038", "REQ-039", "REQ-048", "REQ-049", "REQ-057")
+def test_group_selection_preserves_interleaved_retries_and_stops_at_capacity():
+    session = SessionRecord("session", "one", b"model", b"client")
+    # A requeued task may have a larger ID than the ordinary FIFO head.
+    for index, group, operation in [
+        (8, "a", SAMPLE), (3, "b", SAMPLE), (5, "a", EVALUATE), (2, "a", SAMPLE),
+    ]:
+        session.tasks[index] = TaskRecord(index, group, operation, str(index), b"payload")
+        session.queue.append(index)
+    supervisor = object.__new__(Supervisor)
+    supervisor.session_order = deque(["session"])
+    supervisor.sessions = {"session": session}
+    supervisor.config = SimpleNamespace(batch_wait_s=1.0)
+    worker = WorkerRecord(WorkerConfig("cpu", "0", 3), None, None, b"worker")
+    worker.registered.add("session")
+    with patch("jaxns.runtime.coordinator.time.monotonic", return_value=session.tasks[8].queued_s):
+        assert supervisor._next_tasks(worker) is None
+    assert list(session.queue) == [8, 3, 5, 2]
+    supervisor.config.batch_wait_s = 0.0
+    _, selected = supervisor._next_tasks(worker)
+    assert [t.task_id for t in selected] == [8, 2]
+    assert list(session.queue) == [3, 5]
+    worker.config = WorkerConfig("cpu", "0", 1)
+    # An invalid entry after the head is left unexamined on a scalar dispatch.
+    session.queue.append(25)
+    _, selected = supervisor._next_tasks(worker)
+    assert [t.task_id for t in selected] == [3]
+    assert list(session.queue) == [5, 25]
+
+
 @pytest.mark.requirement("REQ-092")
 def test_cancel_fences_busy_workers_without_discarding_other_sessions():
     interrupted = SessionRecord("stop", "one", b"model", b"client-one")
@@ -970,14 +1048,14 @@ def test_phantom_payload_does_not_change_vector_worker_trajectory(tmp_path):
         assert stopped.returncode == 0, stopped.stderr
 
 
-@pytest.mark.requirement("REQ-040", "REQ-059", "REQ-155")
+@pytest.mark.requirement("REQ-040", "REQ-059", "REQ-155", "REQ-264")
 def test_periodic_sampler_executes_in_real_worker_processes(tmp_path):
-    """Wire serialisation retains topology and canonical worker outputs."""
+    """Wire serialisation retains topology and the model's coordinate precision."""
     config_path = tmp_path / "periodic-workers.toml"
     _write_batch_config(config_path)
     _cli(config_path, "up")
     try:
-        model = make_periodic_model()
+        model = make_periodic_model(base_dtype=jnp.float64)
         runner = DistributedNestedSampler(
             model=model,
             coordinator_port=load_runtime_config(config_path).network.port,
@@ -1003,6 +1081,7 @@ def test_periodic_sampler_executes_in_real_worker_processes(tmp_path):
         for value in jax.tree.leaves(checkpoint.state.samples.U_samples):
             # [N, ...] workers always return the canonical half-open chart.
             value = value[:num_samples]
+            assert value.dtype == jnp.float64
             assert jnp.all(value >= 0.0)
             assert jnp.all(value < 1.0)
     finally:
@@ -1115,7 +1194,12 @@ def test_real_pool_runs_scalar_vmap_retries_and_cli_lifecycle(tmp_path):
                 client.acknowledge(conformance_id, task_id)
             client.release(conformance_id)
 
-        workers = _status(config_path)["workers"]
+        status = _status(config_path)
+        assert status["coordination_s"] > 0
+        workers = status["workers"]
+        assert workers[0]["assignments"] > 0
+        assert workers[0]["assignment_s"] >= workers[0]["elapsed_s"]
+        assert 0 < workers[0]["execution_s"] <= workers[0]["elapsed_s"]
         assert workers[0]["compile_s"] > 0.0
         compile_before_resume = {
             worker["name"]: worker["compile_s"] for worker in workers
@@ -1604,3 +1688,144 @@ def test_gradient_and_population_samplers_run_on_real_workers(tmp_path):
                 assert state.reflection_tuning is None
     finally:
         _cli(config_path, "down")
+
+
+@pytest.mark.requirement("REQ-033", "REQ-038", "REQ-056")
+def test_worker_likelihood_batch_uses_local_configuration(tmp_path):
+    path = tmp_path / "worker.toml"
+    _write_batch_config(path)
+    text = path.read_text()
+    path.write_text(text + "likelihood_batch_size = 1\n")
+    worker, = load_runtime_config(path).workers
+    assert worker.batch_size == 2 and worker.likelihood_batch_size == 1
+    path.write_text(text.replace("batch_size = 2", "likelihood_batch_size = 7"))
+    worker, = load_runtime_config(path).workers
+    assert worker.batch_size == worker.likelihood_batch_size == 7
+    for invalid in ("0", "true", "-2", "3.5"):
+        path.write_text(text + f"likelihood_batch_size = {invalid}\n")
+        with pytest.raises(ValueError, match="likelihood_batch_size"):
+            load_runtime_config(path)
+
+
+@pytest.mark.requirement(
+    "REQ-037", "REQ-038", "REQ-039", "REQ-046", "REQ-048", "REQ-049", "REQ-050",
+    "REQ-054", "REQ-056", "REQ-222", "REQ-224",
+)
+def test_partial_result_refills_and_requeues_only_unfinished_tasks():
+    supervisor = object.__new__(Supervisor)
+    session = SessionRecord("s", "registration", b"model", b"client")
+    supervisor.sessions = {"s": session}
+    worker = WorkerRecord(WorkerConfig("cpu", "0", 2), None, None, b"worker")
+    worker.registered.add("s")
+    sent = []
+    supervisor._send = lambda *frames, **kwargs: sent.append(frames)
+    for i in range(4):
+        group = "a" if i < 3 else "b"
+        session.tasks[i] = TaskRecord(i, group, SAMPLE, str(i), bytes([i]))
+    session.queue.extend((2, 3))
+    supervisor._assign(worker, session, (session.tasks[0], session.tasks[1]), ())
+    first = worker.assignment_id
+    deadline_start = worker.started_s
+    result = {"session_id": "s", "task_ids": [1], "assignment_id": first}
+    supervisor._complete_tasks(worker, result, [b"one"])
+    assert sent[1][0] == b"client" and sent[1][-1] == b"one"
+    assert decode_header(sent[2][1])["task_ids"] == [0, 2]
+    assert sent[2][2:] == (bytes([2]),)
+    assert worker.partial_results == worker.refilled_lanes == 1
+    assert worker.started_s == deadline_start
+    second = worker.assignment_id
+    assert second != first
+    supervisor._complete_tasks(worker, result, [b"stale"])
+    assert len(sent) == 3
+    assert session.tasks[1].result_payload == b"one"
+    # A new direction context cannot replace a slot in this residency.
+    supervisor._complete_tasks(
+        worker, {"session_id": "s", "task_ids": [2], "assignment_id": second}, [b"two"],
+    )
+    assert decode_header(sent[-1][1])["task_ids"] == [0]
+    assert sent[-1][2:] == (b"",)
+    supervisor._requeue(worker)
+    assert list(session.queue) == [0, 3]
+    assert [session.tasks[i].state for i in (1, 2)] == ["completed", "completed"]
+    supervisor._replay_completed(session, (session.tasks[1], session.tasks[2]))
+    assert [frame[-1] for frame in sent[-2:]] == [b"one", b"two"]
+
+
+@pytest.mark.requirement(
+    "REQ-033", "REQ-038", "REQ-039", "REQ-040", "REQ-046", "REQ-049", "REQ-056",
+    "REQ-106", "REQ-107", "REQ-108", "REQ-222",
+)
+def test_streamed_chains(tmp_path):
+    from cicd.tests.test_core import TwoDimensionalModel
+    from jaxns.constrained_sampler import ReflectionSampler
+    from jaxns.sampling.batching import sample_request
+
+    path = tmp_path / "stream.toml"
+    _write_batch_config(path)
+    path.write_text(path.read_text().replace("distributed-batch-test", "stream-slots")
+                    + "likelihood_batch_size = 1\n")
+    model = TwoDimensionalModel()
+    # One tight contour outlives the first loose chain. Subsequent requests
+    # must inherit neither its history nor the previous occupant's key.
+    tasks = tuple(
+        (i, ConstrainedSampleRequest(
+            keys=jax.random.split(jax.random.PRNGKey(i + 12), 1),
+            valid=jnp.ones(1, bool), from_root=jnp.zeros(1, bool),
+            log_L_constraints=jnp.asarray([threshold]),
+            seed_points=SeedPoint(jnp.asarray([[0.3, 0.7]]), jnp.zeros(1)),
+        ))
+        for i, threshold in enumerate([-1e-12, -2., -2., -0.2, -0.1, -0.02])
+    )
+    started = _cli(path, "up", check=False)
+    assert started.returncode == 0, started.stderr
+    try:
+        kernels = (
+            UniDimSliceSampler(5, 4),
+            UniDimSliceSampler(5, 4, use_exact_hessian=True),
+            ReflectionSampler(5, num_bounces=2, num_phantom_samples=4, adapt_step_size=False),
+        )
+        with SupervisorClient.from_config(path) as client:
+            for number, sampler in enumerate(kernels):
+                sid = f"stream-{number}"
+                client.register(sid, WorkerSession(model, sampler, (), None))
+                before = client.status()["workers"][0]
+                assert before["likelihood_batch_size"] == 1
+                # Vary tail lengths on the same device. A one-task tail
+                # must not trigger a separate device program.
+                if number == 0:
+                    points = jnp.asarray([[0.5, 0.5]])
+                    for ids in ((101, 102), (103,)):
+                        client.evaluate_many(sid, tuple(
+                            (i, LikelihoodRequest(points)) for i in ids
+                        ))
+                        group = client.receive_group(sid, timeout_s=30)
+                        assert tuple(i for i, _ in group) == ids
+                        for i, result in group:
+                            np.testing.assert_allclose(result.log_likelihoods, [-0.08])
+                            client.acknowledge(sid, i)
+                        compile_s = client.status()["workers"][0]["compile_s"]
+                        if len(ids) == 2:
+                            full_compile_s = compile_s
+                        else:
+                            assert compile_s == full_compile_s
+                client.submit_many(sid, tasks)
+                received = {}
+                first = client.receive_group(sid, timeout_s=40)
+                assert [i for i, _ in first] == [1]
+                received.update(first)
+                while len(received) < len(tasks):
+                    group = client.receive_group(sid, timeout_s=40)
+                    assert received.keys().isdisjoint(i for i, _ in group)
+                    received.update(group)
+                after = client.status()["workers"][0]
+                assert after["refilled_lanes"] > before["refilled_lanes"]
+                assert after["partial_results"] > before["partial_results"]
+                reference = jax.jit(lambda r, s=sampler: sample_request(s, r, model=model))
+                for i, request in tasks:
+                    expected = reference(request)
+                    for a, b in zip(jax.tree.leaves(received[i]), jax.tree.leaves(expected), strict=True):
+                        np.testing.assert_allclose(a, b, rtol=1e-10, atol=1e-12)
+                    client.acknowledge(sid, i)
+                client.release(sid)
+    finally:
+        _cli(path, "down", check=False)

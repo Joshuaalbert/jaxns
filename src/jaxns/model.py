@@ -9,7 +9,9 @@ from typing import Any
 import jax
 import numpy as np
 from jax import numpy as jnp
+from jax.typing import DTypeLike
 from jaxctx import CtxParams, transform
+from jaxctx.context import TransformedFn
 
 from jaxns.logging import jaxns_logger
 from jaxns.pytree import PureDataclassPytree
@@ -29,21 +31,44 @@ class Model(PureDataclassPytree):
     unwrapped before the JAXCTX transformation so prior realisations belong to
     the active model context. Prefer an unwrapped function: JAXNS compiles the
     transformed sampling and likelihood programs itself.
+
+    Args:
+        prior_model: Function that realises priors and returns a scalar log likelihood.
+        base_dtype: Precision of unit-cube coordinates and unconstrained parameters.
+            Defaults to ``jnp.float32``. Enable JAX x64 before requesting ``jnp.float64``.
+            Priors and likelihood operations control their own output dtypes.
     """
     prior_model: Callable
+    base_dtype: DTypeLike = dataclasses.field(default=jnp.float32, kw_only=True)
 
     def __post_init__(self):
+        try:
+            dtype = np.dtype(self.base_dtype)
+        except (TypeError, ValueError) as exc:
+            raise TypeError("base_dtype must be float32 or float64.") from exc
+        if self.base_dtype is None or dtype not in (np.float32, np.float64):
+            raise TypeError(f"base_dtype must be float32 or float64, got {self.base_dtype}.")
+        # JAXCTX canonicalizes float64 to float32 when x64 is disabled. A
+        # precision request must never silently produce a lower precision run.
+        if jax.dtypes.canonicalize_dtype(dtype) != dtype:
+            raise ValueError("Enable jax_enable_x64 before using base_dtype=float64.")
+        object.__setattr__(self, 'base_dtype', dtype)
         if isinstance(self.prior_model, _HashableCallable):
             return
         object.__setattr__(self, 'prior_model', _HashableCallable(self.prior_model))
 
     @classmethod
     def flatten(cls, this) -> tuple[list[Any], tuple[Any, ...]]:
-        return cls.build_flatten(this, ['prior_model'])
+        # Two models using the same function can require different JAX traces.
+        return cls.build_flatten(this, ['prior_model', 'base_dtype'])
 
     @classmethod
     def unflatten(cls, aux_data: tuple[Any, ...], children: list[Any]):
         return cls.build_unflatten(aux_data, children)
+
+    def _transform(self) -> TransformedFn:
+        """Use one coordinate dtype for every JAXCTX init and apply."""
+        return transform(self.prior_model, base_dtype=self.base_dtype)
 
     def U_ndims(self, args=(), params=None) -> int:
         """
@@ -371,7 +396,7 @@ def _resolve_periodic_coordinates(
     # performing a scientific likelihood evaluation or placing masks on a
     # device. This happens once while the runner configures its sampler.
     def initialise(model_args, model_params):
-        init_return = transform(self.prior_model).init(
+        init_return = self._transform().init(
             {
                 'params': jax.random.PRNGKey(0),
                 'U': jax.random.PRNGKey(1),
@@ -416,7 +441,7 @@ def _sample_U(self: Model, key: PRNGKey, args=(), params=None) -> UType:
     # JAXCTX takes runtime model arguments after its two control arguments.
     # Passing these controls by keyword would let the expanded model args bind
     # them positionally and fail as soon as a model accepts explicit data.
-    init_return = transform(self.prior_model).init(
+    init_return = self._transform().init(
         {'params': params_key, 'U': u_key},
         _make_model_collections(params=params),
         *args,
@@ -440,7 +465,7 @@ def _sample_sanity_check_outputs(
         # second time solely to diagnose the state that produced a bad value.
         # Read the raw output here: log_likelihood maps NaN to -inf, which
         # would hide the invalid evaluation this diagnostic must report.
-        apply_return = transform(self.prior_model).apply(
+        apply_return = self._transform().apply(
             None,
             _make_model_collections(params=params, U=U),
             *args,
@@ -459,7 +484,7 @@ def _sample_sanity_check_outputs(
 @partial(jax.jit, inline=True)
 def _init_params(self: Model, key: PRNGKey, args=(), params=None) -> CtxParams:
     u_key, params_key = jax.random.split(key, 2)
-    init_return = transform(self.prior_model).init(
+    init_return = self._transform().init(
         {'params': params_key, 'U': u_key},
         _make_model_collections(params=params),
         *args,
@@ -469,7 +494,7 @@ def _init_params(self: Model, key: PRNGKey, args=(), params=None) -> CtxParams:
 
 @partial(jax.jit, inline=True)
 def _transform_to_X(self: Model, U: UType, args=(), params=None) -> XType:
-    apply_return = transform(self.prior_model).apply(
+    apply_return = self._transform().apply(
         None,
         _make_model_collections(params=params, U=U),
         *args,
@@ -479,7 +504,7 @@ def _transform_to_X(self: Model, U: UType, args=(), params=None) -> XType:
 
 @partial(jax.jit, inline=True)
 def _log_likelihood(self: Model, U: UType, args=(), params=None) -> FloatArray:
-    apply_return = transform(self.prior_model).apply(
+    apply_return = self._transform().apply(
         None,
         _make_model_collections(params=params, U=U),
         *args,
@@ -492,7 +517,7 @@ def _log_likelihood(self: Model, U: UType, args=(), params=None) -> FloatArray:
 
 @partial(jax.jit, inline=True)
 def _log_prior(self: Model, U: UType, args=(), params=None) -> FloatArray:
-    apply_return = transform(self.prior_model).apply(
+    apply_return = self._transform().apply(
         None,
         _make_model_collections(params=params, U=U),
         *args,

@@ -10,15 +10,17 @@ program_cache_size = 4
 [network]
 port = 5555
 
-# One process owns one configured JAX device. Batch size one is the measured
-# CPU default because a wider vmap waits for its most rejection-heavy chain.
+# One process owns one configured JAX device. Scalar model calls preserve
+# lazy conditional branches on this CPU worker.
 [[workers]]
 platform = "cpu"
 device = 0
 batch_size = 1
+likelihood_batch_size = 1
 
 # Accelerator batching is opt-in and should be chosen from workload evidence.
 # [[workers]]
 # platform = "gpu"
 # device = 0
 # batch_size = 8
+# likelihood_batch_size = 4
