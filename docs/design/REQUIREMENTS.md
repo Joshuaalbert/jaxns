@@ -436,6 +436,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   accepting explicit zero likelihoods.
 - **REQ-157** Normal model evaluation maps NaN log-likelihoods to zero likelihood throughout
   sampling, retaining the prior mass of those regions.
+- **REQ-264** A model uses float32 by default or an explicitly selected float32 or float64
+  for unit-cube coordinates and unconstrained parameters. The choice survives compilation,
+  checkpoint resume and worker registration. Unsupported precision requests fail explicitly.
 
 ## Strict Constrained-Prior Sampling
 
