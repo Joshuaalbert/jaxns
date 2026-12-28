@@ -205,9 +205,9 @@ def test_report_keeps_accuracy_separate_and_pairs_runners(tmp_path):
 def test_measurement_metadata_omits_machine_identifiers(monkeypatch):
     monkeypatch.setenv("XLA_FLAGS", "--xla_dump_to=/private/output --xla_cpu_enable_fast_math=false")
     worker = {"worker_id": "private-node", "device": "GPU-private-uuid",
-              "platform": "gpu", "batch_size": 16}
+              "platform": "gpu", "batch_size": 16, "likelihood_batch_size": 8}
     header = execution_metadata([worker])
     assert "private" not in json.dumps(header)
     assert "host" not in header
-    assert header["workers"] == [{"platform": "gpu", "batch_size": 16}]
+    assert header["workers"] == [{"platform": "gpu", "batch_size": 16, "likelihood_batch_size": 8}]
     assert header["xla_flags"] == ["--xla_cpu_enable_fast_math=false"]

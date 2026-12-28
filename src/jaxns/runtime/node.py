@@ -36,7 +36,9 @@ from jaxns.runtime.protocol import (
     SHUTDOWN,
     STATUS,
     decode_header,
+    decode_status,
     encode_header,
+    encode_status,
 )
 
 logger = logging.getLogger(__name__)
@@ -200,6 +202,7 @@ class NodeSupervisor:
         identity, raw_header, _ = frames
         header = decode_header(raw_header)
         command = header["command"]
+        payload = b""
         if command == PING:
             response = encode_header(
                 PING,
@@ -209,13 +212,13 @@ class NodeSupervisor:
                 process_id=os.getpid(),
             )
         elif command == STATUS:
-            response = encode_header(STATUS, **self._status())
+            response, payload = encode_status(STATUS, **self._status())
         elif command == SHUTDOWN:
             response = encode_header(SHUTDOWN, accepted=True)
             self.stopping = True
         else:
             raise ValueError(f"Unsupported node command {command!r}.")
-        self.socket.send_multipart([identity, response, b""])
+        self.socket.send_multipart([identity, response, payload])
 
     def _send_heartbeat_if_due(self) -> None:
         """Offer one bounded control heartbeat to the central coordinator."""
@@ -414,10 +417,11 @@ class NodeSupervisor:
             ])
             if not manager.poll(timeout=max(1, int(timeout_s * 1000))):
                 return {"workers": []}
-            header = decode_header(manager.recv_multipart()[0])
+            raw_header, payload = manager.recv_multipart()
+            header = decode_header(raw_header)
             if header["command"] != NODE_STATUS:
                 return {"workers": []}
-            return header
+            return decode_status(header, payload)
         finally:
             manager.close(linger=0)
 

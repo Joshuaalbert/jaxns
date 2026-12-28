@@ -99,8 +99,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   logical lineage threads continuously to fill compatible live pool lanes from currently known
   allocation gaps; worker batch size is only a device-execution choice and cannot change allocation
   targets or random task identity.
-- **REQ-037** Task credits are bounded by compatible live pool capacity. Every lane can begin
-  immediately, but the scheduler does not speculate beyond the currently measured pool.
+- **REQ-037** Outstanding reservations are bounded by the scientific seed window. The
+  coordinator may queue them ahead of worker capacity. Each worker holds at most its
+  configured number of live chains.
 - **REQ-038** The coordinator groups only tasks from the same session and direction-state
   specialization. A partial group may run after a short bounded fill interval so a wide worker
   cannot deadlock a sparsely populated queue.
@@ -131,10 +132,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-048** Task submission is idempotent by session and task identity, a retry retains the exact
   scientific payload and keys, and a completed payload remains replayable until the client
   acknowledges its exactly-once commit.
-- **REQ-049** Results are committed to scientific state in stable task-ID order while workers
-  continue asynchronously. One worker assignment is returned and replayed as one protocol group; the
-  scientific core commits its contiguous stable-ID prefix before refill. Result framing and phantom
-  payload size cannot subdivide that prefix into timing-dependent refill decisions.
+- **REQ-049** Return finished built-in chains while their peers are active. Refill compatible
+  vacancies and replay each completed subset until acknowledged. Commit deterministic
+  task-ID prefixes independently of packet boundaries, worker capacity and arrival times.
 - **REQ-050** Worker death, missed heartbeats, or task timeout requeues an unchanged task and causes
   its local or remote node supervisor to create a replacement process with bounded backoff.
   Replacement attempts remain unbounded so transient partitions do not permanently starve a long
@@ -160,16 +160,18 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   bounded by heartbeat detection and exact task requeue. A fresh worker instance with the same
   logical identity supersedes and fences any stale lease left by a non-graceful node restart.
 - **REQ-056** Coordinator status exposes node identity, worker identity, device specialization,
-  readiness, busy/draining/dropped state, compile time, execution time, and memory high-water mark
-  without exposing registered scientific model or sampler payloads.
+  readiness, busy/draining/dropped state, compile time, synchronized execution time, and memory
+  high-water mark without exposing registered scientific model or sampler payloads. Report
+  active coordinator time and completed worker assignment counts, round-trip and service
+  durations so transport plus queueing costs can be estimated without aligning node clocks.
 - **REQ-057** The supervisor fairly rotates among registered sessions with dispatchable work; one
   client cannot permanently monopolize every compatible idle worker.
 - **REQ-058** Goal conditions run only at a drained depth boundary; pending results and provisional
   reservations are committed or explicitly retained in a resumable distributed checkpoint before
   results can be exposed.
-- **REQ-059** Exact samples may differ when worker topology or completion latency changes, but every
-  topology preserves the constrained-prior and race-tree laws; topology invariance is not promised
-  as bitwise reproducibility.
+- **REQ-059** Pool topology and completion latency do not select the commit order or the
+  random stream. Numeric reductions on different devices or vector widths can round
+  differently and change a subsequent contour decision.
 
 ## Core Run Architecture
 

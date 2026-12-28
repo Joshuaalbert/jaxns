@@ -35,9 +35,11 @@ from jaxns.distributed_core import (
     _change_reservations,
     _depth_status,
     _planning_state,
+    _submit_pending,
 )
 from jaxns.model import Model
 from jaxns.runtime.client import RuntimeUnavailableError
+from jaxns.runtime.protocol import EVALUATE, SAMPLE, TASK, decode_header, encode_header
 from jaxns.samples import PhantomSamples, SeedPoint
 from jaxns.sampling.batching import (
     evaluate_request,
@@ -46,6 +48,8 @@ from jaxns.sampling.batching import (
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
+    LikelihoodEvaluation,
+    LikelihoodRequest,
 )
 
 
@@ -249,6 +253,71 @@ def test_distributed_initialisation_dispatches_every_likelihood(zero_log_likelih
         np.testing.assert_array_equal(actual[:16], expected)
 
 
+@pytest.mark.requirement("REQ-032", "REQ-041", "REQ-048", "REQ-223")
+def test_many_roots_fit_routing_headers_and_reassemble_replayed_groups():
+    width = 3000
+    start = 2**40
+    points = np.arange(width) / width
+    groups = []
+    acknowledgements = []
+
+    class Client:
+        def evaluate_many(self, session_id, tasks):
+            ids = [task_id for task_id, _ in tasks]
+            tags = [EVALUATE] * len(ids)
+            decode_header(encode_header(
+                TASK, session_id=session_id, task_ids=ids, batch_groups=tags, operations=tags,
+            ))
+            groups.append([
+                (task_id, LikelihoodEvaluation(-request.U_samples))
+                for task_id, request in tasks
+            ])
+
+        def receive_group(self, session_id, timeout_s):
+            # The last group arrives first and its first result is replayed.
+            if not acknowledgements:
+                assert sum(map(len, groups)) == width
+                return [groups[-1][0]]
+            return groups.pop()
+
+        def acknowledge(self, session_id, task_id):
+            acknowledgements.append(task_id)
+
+    runner = DistributedNestedSampler(model=make_toy_model(), coordinator_port=5555)
+    values, next_id = runner._evaluate_likelihoods(Client(), "roots", points, start)
+    np.testing.assert_array_equal(values, -points)
+    assert next_id == start + width
+    assert len(acknowledgements) == width + 1
+    assert not groups
+
+
+@pytest.mark.requirement("REQ-032", "REQ-039", "REQ-048", "REQ-226")
+def test_wide_pending_replay_preserves_ids_and_fits_routing_headers():
+    submitted = []
+
+    class Client:
+        def submit_many(self, session_id, tasks):
+            ids = [task_id for task_id, _ in tasks]
+            decode_header(encode_header(
+                TASK, session_id=session_id, task_ids=ids, batch_groups=["a" * 64] * len(ids),
+                operations=[SAMPLE] * len(ids),
+            ))
+            submitted.extend(tasks)
+
+    work = jax.tree.map(lambda x: x[:1], _work())
+    request = ConstrainedSampleRequest(
+        keys=jax.random.split(jax.random.PRNGKey(2), 1),
+        valid=work.valid, from_root=jnp.zeros_like(work.valid),
+        log_L_constraints=work.log_L_constraint,
+        seed_points=SeedPoint(jnp.asarray([0.3]), jnp.asarray([1.0])),
+    )
+    task = PendingTask(0, jnp.asarray(0), jnp.asarray(2.0), work, request)
+    pending = tuple(dataclasses.replace(task, task_id=2**61 + i) for i in range(2049))
+    _submit_pending(Client(), "replay", pending)
+    assert [i for i, _ in submitted] == [task.task_id for task in pending]
+    assert all(value is request for _, value in submitted)
+
+
 @pytest.mark.requirement("REQ-041", "REQ-049", "REQ-059", "REQ-163")
 def test_distributed_completion_order_preserves_scientific_state():
     """Worker latency cannot choose a different committed race."""
@@ -273,7 +342,7 @@ def test_distributed_completion_order_preserves_scientific_state():
 
         def capacity(self, session_id, timeout_s):
             del session_id, timeout_s
-            return 2
+            return 8 if self.reverse else 1
 
         def submit_many(self, session_id, tasks):
             del session_id
@@ -285,11 +354,14 @@ def test_distributed_completion_order_preserves_scientific_state():
 
         def receive_group(self, session_id, timeout_s):
             del session_id, timeout_s
-            # Each result models one scalar worker completion group. Selecting
-            # opposite task-ID extremes creates the same work with different
-            # observable arrival latency.
-            select = max if self.reverse else min
-            result_idx = select(
+            # One topology returns scalar results. The other delivers
+            # all available tasks in a single out-of-order packet.
+            if self.reverse:
+                group = tuple(reversed(self.results))
+                self.results.clear()
+                self.completion_order.extend(task for task, _ in group)
+                return group
+            result_idx = min(
                 range(len(self.results)),
                 key=lambda idx: self.results[idx][0],
             )
@@ -830,7 +902,7 @@ def test_distributed_dispatch_queues_scalar_threads_without_shell_barrier():
 
 
 @pytest.mark.requirement("REQ-036", "REQ-037", "REQ-148")
-def test_distributed_planning_width_tracks_worker_capacity():
+def test_small_reservation_window_does_not_expand_to_allocation_gap():
     """A large compressed allocation gap must not manufacture seed lanes."""
     class Client:
         def submit_many(self, session_id, tasks):
@@ -1235,3 +1307,43 @@ def test_worker_request_uses_scalar_and_vmap_paths_above_strict_contour():
     assert vmapped.log_likelihoods.shape == (2,)
     assert np.all(np.asarray(scalar.log_likelihoods) > -1.0)
     assert np.all(np.asarray(vmapped.log_likelihoods) > -1.0)
+
+
+@pytest.mark.requirement("REQ-033", "REQ-040", "REQ-041", "REQ-165")
+def test_scalar_worker_selects_only_one_model_branch_per_evaluation():
+    observed = []
+
+    class BranchModel:
+        def sample_U(self, key, args=(), params=None):
+            return jax.random.uniform(key)
+
+        def log_likelihood(self, u, args=(), params=None):
+            def left(x):
+                jax.debug.callback(lambda _: observed.append("left"), x)
+                return x
+
+            def right(x):
+                jax.debug.callback(lambda _: observed.append("right"), x)
+                return 1.0 - x
+
+            return jax.lax.cond(u < 0.5, left, right, u)
+
+    model = BranchModel()
+    root = jax.jit(lambda u: evaluate_request(
+        model, LikelihoodRequest(u), valid=jnp.array([True, False, False]),
+        likelihood_batch_size=1,
+    ))(jnp.array([0.1, 0.75, 0.8]))
+    jax.block_until_ready(root)
+    jax.effects_barrier()
+    assert observed == ["left"]
+    observed.clear()
+    request = ConstrainedSampleRequest(
+        keys=jax.random.split(jax.random.PRNGKey(329), 1),
+        valid=jnp.array([True]), from_root=jnp.array([False]),
+        log_L_constraints=jnp.array([0.45]),
+        seed_points=SeedPoint(U0=jnp.array([0.5]), log_L0=jnp.array([0.5])),
+    )
+    result = jax.jit(lambda r: sample_request(UniDimSliceSampler(3), r, model=model))(request)
+    jax.block_until_ready(result)
+    jax.effects_barrier()
+    assert len(observed) == int(result.num_likelihood_evaluations[0])

@@ -125,7 +125,10 @@ def execution_metadata(pool: list[dict]) -> dict:
     return {
         "machine": f"{platform.system()}-{platform.machine()}",
         "xla_flags": [f for f in flags if re.fullmatch(r"--[\w-]+(?:=(?:\d+|true|false))?", f)],
-        "workers": [{k: w[k] for k in ("platform", "batch_size")} for w in pool],
+        "workers": [
+            {k: w[k] for k in ("platform", "batch_size", "likelihood_batch_size")}
+            for w in pool
+        ],
     }
 
 
@@ -154,7 +157,7 @@ def timing(
 
     after = workers(config)
     for old, new in zip(before, after, strict=True):
-        for field in ("worker_id", "process_id", "batch_size"):
+        for field in ("worker_id", "process_id", "batch_size", "likelihood_batch_size"):
             if old[field] != new[field]:
                 raise RuntimeError("Worker pool changed during the run.")
     worker_compile = sum(w["compile_s"] for w in after) - sum(w["compile_s"] for w in before)
