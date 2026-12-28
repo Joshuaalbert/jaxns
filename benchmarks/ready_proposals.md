@@ -23,7 +23,7 @@ python -m benchmarks.ready_proposals --batch 1 4 8 --channels 1024 --census
 
 ## Measurements for issue #328
 
-Dorrie, one Neoverse V2 CPU core, Python 3.12, JAX 0.10.0, float64
+One Neoverse V2 CPU core, Python 3.12, JAX 0.10.0, float64
 coordinates and measures. UniDim used 32 slices. Reflection used eight
 cycles with five midpoint steps each. Times are medians of seven warmed,
 synchronized calls. The base is `bf93690`, which already continued long
