@@ -101,6 +101,26 @@ evidence zero to the precision relevant here.
   seed of each setting. To investigate an outlier, rerun its seed with
   `--start SEED --seeds 1 --plots` in a separate directory.
 
+## Matched work on heterogeneous workers
+
+[Measure quasar throughput](quasar_cost.py) on an idle pool after following the
+[worker setup in the quasar showcase](../showcase/quasar/README.md#3-start-the-workers).
+The model and full inference live in the showcase. This optional timing test
+uses the lower-level worker protocol to submit exactly the same requests to
+each layout. It has no accuracy or wall-time threshold.
+
+```bash
+JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 python -m benchmarks.quasar_cost --port 5556
+```
+
+Each draw starts at the injected parameters with the likelihood threshold eight
+nats below the seed. There are 20 isotropic slices per draw. There is no live
+population for fitting a covariance. Discard the 40 warm-up draws, then time
+three groups of 40 including submission, delivery and acknowledgement. Check
+that `compile_s` is zero and `calls_per_draw` agrees across layouts before
+comparing wall time for equal work. If the counts differ, report both counts
+and throughput. Use `--visits 32` for a smaller execution check.
+
 ## Wall time
 
 Time the same ridge, weak-mode and 256-mode problems with seeds 100–104,

@@ -267,7 +267,9 @@ advanced sampler options are covered in the
 
 For expensive likelihoods, JAXNS can use a dynamic pool of CPU, GPU, and TPU
 workers across one machine or a trusted cluster. Workers can join, leave, or
-recover without restarting the scientific run.
+recover without restarting the scientific run. To try a real inference workflow,
+[measure a gravitational lens time delay](showcase/quasar/README.md) from two
+simulated quasar light curves and compare the fit with an independent calculation.
 
 See the executable [run-pattern design](docs/design/interface/run_pattern.py)
 for setup, configuration, recovery, and checkpoint examples.
