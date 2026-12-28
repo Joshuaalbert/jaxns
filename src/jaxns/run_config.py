@@ -26,7 +26,7 @@ class ResolvedRunConfig:
     """Transient execution settings, with no retained model inputs."""
 
     root_allocation_degree: int
-    replacement_width: int | None
+    planning_width: int
     max_samples: int | None
     sampler: AbstractSampler
     num_phantom_samples: int
@@ -70,11 +70,9 @@ def resolve_run_config(
         delta_K: int | None,
         initial_capacity: int | None,
         unlimited_samples: bool,
-        replacement_width: int | None = None,
 ) -> ResolvedRunConfig:
     """Resolve defaults without sampling or depending on worker topology."""
     root_allocation_degree = _positive_count(root_allocation_degree, "root_allocation_degree")
-    replacement_width = _positive_count(replacement_width, "replacement_width")
     delta_K = _positive_count(delta_K, "delta_K")
     max_samples = _positive_count(max_samples, "max_samples")
     initial_capacity = _positive_count(initial_capacity, "initial_capacity")
@@ -92,14 +90,11 @@ def resolve_run_config(
         # Merely recording phantoms must not change the sampled race tree.
         root_degree = max(1, 30 * U_ndims)
     allocation_target = resolve_allocation(allocation_target)
-    if execution == "distributed" and replacement_width is not None:
-        raise ValueError("Distributed execution has no replacement_width.")
-    if execution == "local" and replacement_width is None:
-        # A wider vmap increases exposure to the slowest data-dependent
-        # rejection loop in the batch. Ten chains per dimension retains
-        # useful CPU batching without the long-tail cost observed at the
-        # former half-root width on multimodal problems.
-        replacement_width = min(root_degree, max(1, 10 * U_ndims))
+    # Keep the same seed reservation horizon as the established local run.
+    # Changing it changes which samples can seed each other (and the random
+    # tree), even with identical physical evaluation batches. The remaining
+    # allocation stays compressed, avoiding a quadratic comparison of all roots.
+    planning_width = min(root_degree, max(1, 10 * U_ndims))
     if unlimited_samples and max_samples is not None:
         raise ValueError(
             "unlimited_samples=True conflicts with a finite max_samples."
@@ -107,21 +102,13 @@ def resolve_run_config(
     if not unlimited_samples:
         if max_samples is None:
             max_samples = max(
-                root_degree + (replacement_width or 1),
+                root_degree + planning_width,
                 SAMPLES_PER_ROOT * root_degree,
             )
         if max_samples < root_degree:
             raise ValueError("max_samples must hold all root samples.")
     if delta_K is None:
-        if execution == "distributed" or allocation_target == "uniform":
-            # Uniform iteration k targets d_0 + delta_K * k. Matching the
-            # increment to d_0 adds one root population at each completed
-            # goal-loop iteration: d_0, 2 d_0, 3 d_0, and so on.
-            delta_K = root_degree
-        else:
-            # Utility allocation defines a direct gap, so one replacement
-            # width normally keeps every vmapped lane scientifically busy.
-            delta_K = replacement_width
+        delta_K = root_degree
     if sampler is None:
         sampler = UniDimSliceSampler(num_slices=max(1, 5 * U_ndims))
     sampler = sampler._resolve_dimension(U_ndims)
@@ -138,7 +125,7 @@ def resolve_run_config(
         # useful number of replacement batches, then grow geometrically.
         if execution == "local":
             initial_capacity = (
-                root_degree + INITIAL_BATCHES * replacement_width
+                root_degree + INITIAL_BATCHES * planning_width
             )
         else:
             initial_capacity = root_degree + 10 * delta_K
@@ -151,9 +138,7 @@ def resolve_run_config(
         allocation_target=allocation_target,
         dimension=U_ndims,
         root_allocation_degree=int(root_degree),
-        replacement_width=(
-            None if replacement_width is None else int(replacement_width)
-        ),
+        planning_width=planning_width,
         max_samples=max_samples,
         sampler=sampler,
         num_phantom_samples=int(sampler.num_phantom()),

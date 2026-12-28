@@ -169,9 +169,13 @@ times include all warm-up attempts. Worker compile seconds sum across
 processes and may overlap. Peak RSS is the client process high-water mark
 in KiB, including warm-up and earlier seeds for that setting.
 
+The run header records the OS, architecture, backend, worker platforms and batch sizes.
+It omits hostnames, worker IDs, device selectors and path-valued XLA options.
+Use a commit ID for the revision and keep raw logs private.
+
 Compare revisions on the same host, devices, precision, seed set and
 worker configuration. Inspect the recorded resolved budgets, particularly
-`delta_K`, which differs by runner and allocation. Use `--revision` for a
+`delta_K`, which defaults to the root degree for all allocation policies. Use `--revision` for a
 source snapshot without Git metadata. Keep raw files and plots local under
 `benchmarks/raw/`. Commit only reviewed aggregate comparisons. Shared CI
 runs deterministic contract tests and has no wall-time threshold.

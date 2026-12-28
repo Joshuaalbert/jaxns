@@ -45,11 +45,9 @@ Execution continues to use its explicitly owned default depth condition.
 Workers receive an immutable session containing the active inputs once per
 registration. This transport copy is derived from State on resumption.
 
-`replacement_width` replaces `shell_size` on the local runner. Distributed
-sampling has no replacement-width setting: workers own batching. Local and
-distributed allocation increments and initial capacities keep their existing
-defaults. Shared resolution must not make the distributed defaults depend on
-worker topology or execute a likelihood in the scientific process.
+The thread schedule determines the eligible replacements. Set
+`likelihood_batch_size` on the local runner for device execution. The default
+`delta_K` is the root degree for every allocation policy.
 
 `UniDimSliceSampler(num_slices, num_phantom_samples=0)` accepts a validated
 count for direct calls. Runners own `collect_phantom_samples` and configure
@@ -63,7 +61,7 @@ implemented transition. The existing random split schedule is preserved.
 - Import `Prior` from `jaxns.priors`. It re-exports the JAXCTX class directly,
   so ordinary model definitions no longer need its dependency's import path.
 - `target_num_live_points` becomes `root_allocation_degree`.
-- `shell_size` becomes `replacement_width` for local execution.
+- Drop `shell_size` and `replacement_width`. Configure model call batching separately.
 - `sample_logZ`, `sample_evidence_mc`, and the former result shrinkage alias are
   replaced by the single `sample_evidence` method.
 - Move constructor `args` and `params` to the run-start call. Resumption

@@ -27,7 +27,6 @@ def test_local_run_reaches_both_final_evidence_modes() -> None:
     sampler = NestedSampler(
         model=model,
         root_allocation_degree=8,
-        replacement_width=4,
         max_samples=32,
         collect_phantom_samples=True,
     )

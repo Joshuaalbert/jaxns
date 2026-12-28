@@ -61,7 +61,7 @@ def _summarise_case(records: list[dict]) -> dict:
         "truth_log_Z",
         "dimension",
         "root_degree",
-        "replacement_width",
+        "likelihood_batch_size",
         "num_slices",
         "maximum_retained_phantoms_per_chain",
         "phantom_multipliers",
