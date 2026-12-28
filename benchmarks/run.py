@@ -33,7 +33,7 @@ SAMPLERS = ("slice", "reflection")
 def make_runner(
     model: Model, allocation: str, sampler: str, port: int | None = None,
 ) -> NestedSampler | DistributedNestedSampler:
-    """Use the runner default for reflection and retain the 5D slice baseline."""
+    """Use default reflection settings and compare with five slices per dimension."""
     kernel = None
     if sampler == "slice":
         kernel = UniDimSliceSampler(num_slices=5 * model.U_ndims())

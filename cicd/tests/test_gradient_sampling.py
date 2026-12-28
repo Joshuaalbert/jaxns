@@ -27,6 +27,7 @@ from jaxns.sampling.gradient import (
     midpoint_trajectory,
 )
 from jaxns.sampling.protocol import ConstrainedSampleRequest
+from jaxns.sampling.reflection import finish_reflection
 from jaxns.sampling.slice import _new_proposal
 
 
@@ -62,7 +63,15 @@ def test_reflection_drifts_through_a_discrete_threshold():
     )
     np.testing.assert_allclose(end, [0.54, 0.3])
     np.testing.assert_allclose(velocity, [1.0, -0.5])
-    assert log_likelihood(end) < 0 < log_likelihood(start)
+    # The same category change is possible on a loose contour and rejected
+    # on a tighter one. A rejection retains the whole post-slice point.
+    for contour, expected in [(-2.0, end), (0.0, start)]:
+        retained, value, _ = finish_reflection(
+            ReflectionSampler(), start, log_likelihood(start), end, log_likelihood(end),
+            contour, level=None, cost=2, totals=None,
+        )
+        np.testing.assert_array_equal(retained, expected)
+        assert value == log_likelihood(expected)
 
 
 @pytest.mark.requirement("REQ-104")

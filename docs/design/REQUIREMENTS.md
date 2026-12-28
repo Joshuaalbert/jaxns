@@ -285,8 +285,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-101** The release sampler supports explicitly isotropic directions and perfect
   unit-hypercube bracketing with greedy interval shrinkage, preserving isotropic directions as an
   explicit correctness reference and fallback.
-- **REQ-102** On multidimensional nonperiodic models the slice sampler defaults to caching a regularized covariance
-  of classic points alive at the dispatch contour (birth at or below it, death strictly above it).
+- **REQ-102** On multidimensional nonperiodic models the slice sampler defaults to caching
+  a regularized covariance of classic points alive at the dispatch contour (birth at or
+  below it, death strictly above it).
   Each chain's direction fit excludes its own seed. Transform standard Gaussian draws by the
   fitted Cholesky factor and normalize them to unit length. The fit is frozen within chains,
   refreshed at a configurable change in expected log prior volume and persisted on state.
@@ -411,10 +412,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-263** The performance suite crosses uniform and evidence-improving allocation with
   five slices per dimension and the default reflection sampler. Report separate bias and
   RMSE on high-dimensional curved, weak-mode and many-mode targets, total evaluations to an
-  explicit uncertainty goal,
-  and warm single-process and distributed wall time on those same challenging targets with
-  inexpensive likelihoods. Pair seeds across settings and runners, report missed goals and
-  show evidence and posterior errors alongside timing.
+  explicit uncertainty goal, and warm single-process and distributed wall time on those same
+  challenging targets with inexpensive likelihoods. Pair seeds across settings and runners,
+  report missed goals and show evidence and posterior errors alongside timing.
 - **REQ-265** The multi-node pulsar walkthrough fits the same 29-parameter timing model
   locally and across workers. Keep the third campaign out of the fit, check the response
   likelihood and dynamics against independent calculations, preserve posterior weights

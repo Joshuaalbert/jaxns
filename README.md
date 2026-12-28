@@ -147,9 +147,10 @@ chain to move across an artificial seam without changing the prior measure.
 The declaration applies to the complete realised prior; cyclic categorical
 variables are not supported.
 
-Periodic slice moves draw a fresh chart around the seam. The explicit `UniDimSliceSampler`
-uses isotropic directions for periodic models. On nonperiodic multidimensional
-models it whitens directions using the covariance above the contour. Set
+The default reflection sampler wraps periodic coordinates as it moves.
+`UniDimSliceSampler` uses isotropic directions for periodic models.
+On nonperiodic multidimensional models it whitens directions using the
+covariance above the contour. Set
 `whiten=False` for explicitly isotropic sampling. Exact-Hessian slice
 directions and midpoint reflections support differentiable models.
 
@@ -230,29 +231,30 @@ worthwhile. [Phantom collection and evidence conditioning](docs/user-guide/phant
 The [API migration note](docs/design/API_CLEANUP.md) covers the v2 names and
 the model-independent sampler interface.
 
-A fixed-seed CPU run of the example above produces this summary:
+The [quick-start demo](cicd/demos/readme_quick_start.py) produced this
+summary on CPU with JAX 0.11.1 and seed 6.
 
 ```text
 --------
-Termination Conditions:
-Small remaining evidence
+Run status:
+No hard termination reason
 --------
-likelihood evals: 50435
-classic samples: 818
-phantom samples: 1516
-likelihood evals / sample: 61.7
+likelihood evals: 157035
+classic samples: 606
+phantom samples: 9282
+likelihood evals / sample: 259.1
 --------
-logZ (classic expected)=-0.38 +- 0.28
+logZ (classic expected)=-0.31 +- 0.28
 max(logL)=5.31
-H=4.74
-posterior ESS (Kish)=109.5
-likelihood evals / posterior ESS: 460.8
+H=4.68
+posterior ESS (Kish)=238.5
+likelihood evals / posterior ESS: 658.5
 --------
 intercept: mean +- std.dev. | MAP est. | max(L) est.
 intercept: 0.09 +- 0.11 | 0.1 | 0.09
 --------
 slope: mean +- std.dev. | MAP est. | max(L) est.
-slope: 1.69 +- 0.17 | 1.69 | 1.71
+slope: 1.71 +- 0.18 | 1.7 | 1.71
 --------
 ```
 
@@ -262,9 +264,13 @@ slope: 1.69 +- 0.17 | 1.69 | 1.71
 
 ![Classic and phantom-conditioned sampled log-evidence against the exact analytic value](docs/_static/readme_quick_start/evidence.png)
 
-The plots show the posterior geometry, sampler diagnostics, and both evidence
-conditioning modes. Across 30 independent runs, phantom conditioning was
-calibrated against the analytic evidence and reduced RMSE from 0.297 to 0.232.
+For this regression we can check the evidence analytically. Across 30 CPU
+runs with reflection (seeds 0–29, 4,096 evidence draws per method per run),
+conditioning on all 17 intermediate endpoints reduced the root mean square
+error in log evidence from **0.308 to 0.113 nats**. The exact value fell within
+two reported standard deviations in 28 of 30 classic runs and 29 of 30
+conditioned runs. The [pulsar example](https://github.com/Joshuaalbert/jaxns/discussions/340)
+shows why smaller error bars can be misleading on a different model.
 
 Custom stopping goals, resumable checkpoints, posterior resampling, and
 advanced sampler options are covered in the
