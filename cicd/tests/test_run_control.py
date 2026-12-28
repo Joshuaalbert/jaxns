@@ -23,7 +23,7 @@ def test_local_sigint_saves_partial_depth_and_replays_exactly(
 ):
     runner = NestedSampler(
         model=make_toy_model(), root_allocation_degree=4, delta_K=4,
-        replacement_width=2, initial_capacity=128, max_samples=128,
+        initial_capacity=128, max_samples=128,
         sampler=UniDimSliceSampler(num_slices=2),
         depth_condition=DepthCondition(dlogZ=jnp.asarray(0.1)),
     )
@@ -96,7 +96,7 @@ def test_single_iteration_sigint_saves_and_resumes_exact_depth(
 ):
     runner = NestedSampler(
         model=make_toy_model(), root_allocation_degree=4, delta_K=4,
-        replacement_width=2, initial_capacity=128, max_samples=128,
+        initial_capacity=128, max_samples=128,
         sampler=UniDimSliceSampler(num_slices=2),
         depth_condition=DepthCondition(dlogZ=jnp.asarray(0.1)),
     )

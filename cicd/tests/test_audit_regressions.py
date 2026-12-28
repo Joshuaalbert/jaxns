@@ -218,7 +218,7 @@ def test_runner_owns_phantom_collection_with_explicit_sampler():
 
 @pytest.mark.requirement("REQ-017")
 @pytest.mark.parametrize("field", [
-    "root_allocation_degree", "replacement_width", "delta_K",
+    "root_allocation_degree", "delta_K",
     "initial_capacity", "max_samples",
 ])
 def test_run_counts_reject_nonintegers(field):
@@ -316,7 +316,7 @@ def test_resume_rejects_incompatible_phantom_width_before_execution(execution):
 @pytest.mark.requirement("REQ-075", "REQ-078", "REQ-079")
 def test_capacity_limited_state_resumes_after_explicit_budget_increase():
     runner = NestedSampler(
-        make_toy_model(), root_allocation_degree=2, replacement_width=1,
+        make_toy_model(), root_allocation_degree=2,
         max_samples=4, initial_capacity=4,
     )
     stopped = runner.run()

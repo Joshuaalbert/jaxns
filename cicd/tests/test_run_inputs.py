@@ -127,7 +127,7 @@ def test_local_run_entrypoints_forward_inputs(entrypoint):
     args = (jnp.asarray([0.2, 0.7]),)
     params = model.init_params(jax.random.PRNGKey(1), args=args)
     runner = NestedSampler(
-        model=model, root_allocation_degree=2, replacement_width=1,
+        model=model, root_allocation_degree=2,
         max_samples=6, initial_capacity=6, depth_condition=DepthCondition(),
     )
     options = {"key": jax.random.PRNGKey(2), "args": args, "params": params}
@@ -150,7 +150,6 @@ def test_local_resume_resolves_only_checkpoint_inputs(tmp_path, automatic):
     params = model.init_params(jax.random.PRNGKey(3), args=args)
     settings = {
         "root_allocation_degree": 2,
-        "replacement_width": 1,
         "max_samples": 8,
         "initial_capacity": 8,
         "depth_condition": DepthCondition(),

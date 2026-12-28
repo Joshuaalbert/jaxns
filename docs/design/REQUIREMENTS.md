@@ -87,10 +87,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   artificially capped. Model registration rejects workers whose Python, JAXNS, JAX/JAXLIB, x64, or
   measure-dtype semantics differ from the scientific process. Device platform may differ
   intentionally.
-- **REQ-033** Each worker is one OS process with one configured JAX device and one fixed batch
-  capacity; evidence-backed long-chain groups of at least eight batch ready proposals with
-  `jax.vmap`, while narrower groups retain complete-chain execution and size one is scalar.
-  `jax.lax.map` is never used.
+- **REQ-033** Each worker is one OS process with one configured JAX device and a fixed chain
+  capacity. The execution layer can cap a physical model call separately. A single
+  worker lane or a model batch size of one keeps likelihood execution scalar. Larger batches
+  use `jax.vmap`. `jax.lax.map` is never used.
 - **REQ-034** A worker's public name is derived exactly as `{platform}-{device}`; configuration does
   not introduce a second user-selected name for the same physical specialization.
 - **REQ-035** Every worker process sets `XLA_PYTHON_CLIENT_PREALLOCATE=false` before importing JAX
@@ -99,8 +99,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   logical lineage threads continuously to fill compatible live pool lanes from currently known
   allocation gaps; worker batch size is only a device-execution choice and cannot change allocation
   targets or random task identity.
-- **REQ-037** Task credits are bounded by compatible live pool capacity. Every lane can begin
-  immediately, but the scheduler does not speculate beyond the currently measured pool.
+- **REQ-037** Outstanding reservations are bounded by the scientific seed window. The
+  coordinator may queue them ahead of worker capacity. Each worker holds at most its
+  configured number of live chains.
 - **REQ-038** The coordinator groups only tasks from the same session and direction-state
   specialization. A partial group may run after a short bounded fill interval so a wide worker
   cannot deadlock a sparsely populated queue.
@@ -131,10 +132,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-048** Task submission is idempotent by session and task identity, a retry retains the exact
   scientific payload and keys, and a completed payload remains replayable until the client
   acknowledges its exactly-once commit.
-- **REQ-049** Results are committed to scientific state in stable task-ID order while workers
-  continue asynchronously. One worker assignment is returned and replayed as one protocol group; the
-  scientific core commits its contiguous stable-ID prefix before refill. Result framing and phantom
-  payload size cannot subdivide that prefix into timing-dependent refill decisions.
+- **REQ-049** Return finished built-in chains while their peers are active. Refill compatible
+  vacancies and replay each completed subset until acknowledged. Commit deterministic
+  task-ID prefixes independently of packet boundaries, worker capacity and arrival times.
 - **REQ-050** Worker death, missed heartbeats, or task timeout requeues an unchanged task and causes
   its local or remote node supervisor to create a replacement process with bounded backoff.
   Replacement attempts remain unbounded so transient partitions do not permanently starve a long
@@ -160,16 +160,18 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   bounded by heartbeat detection and exact task requeue. A fresh worker instance with the same
   logical identity supersedes and fences any stale lease left by a non-graceful node restart.
 - **REQ-056** Coordinator status exposes node identity, worker identity, device specialization,
-  readiness, busy/draining/dropped state, compile time, execution time, and memory high-water mark
-  without exposing registered scientific model or sampler payloads.
+  readiness, busy/draining/dropped state, compile time, synchronized execution time, and memory
+  high-water mark without exposing registered scientific model or sampler payloads. Report
+  active coordinator time and completed worker assignment counts, round-trip and service
+  durations so transport plus queueing costs can be estimated without aligning node clocks.
 - **REQ-057** The supervisor fairly rotates among registered sessions with dispatchable work; one
   client cannot permanently monopolize every compatible idle worker.
 - **REQ-058** Goal conditions run only at a drained depth boundary; pending results and provisional
   reservations are committed or explicitly retained in a resumable distributed checkpoint before
   results can be exposed.
-- **REQ-059** Exact samples may differ when worker topology or completion latency changes, but every
-  topology preserves the constrained-prior and race-tree laws; topology invariance is not promised
-  as bitwise reproducibility.
+- **REQ-059** Pool topology and completion latency do not select the commit order or the
+  random stream. Numeric reductions on different devices or vector widths can round
+  differently and change a subsequent contour decision.
 
 ## Core Run Architecture
 
@@ -180,16 +182,11 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-062** One depth epoch is a pure JAX computation suitable for JIT compilation and returns
   control at a depth boundary, capacity boundary, or explicit no-progress boundary.
 - **REQ-063** The compiled depth loop computes allocation gaps, selects parents, selects stationary
-  seeds, reparents seedless work, samples a fixed replacement width, and accepts that work without
-  host callbacks.
-- **REQ-064** Parallel replacement likelihood evaluation uses `jax.vmap`; logical chains continue
-  independently across slice-transition boundaries, and `jax.lax.map` is not used for the
-  replacement batch.
-- **REQ-065** Replacement width is static for a compiled depth epoch, while a validity mask prevents
-  unused lanes from changing scientific state or likelihood counts.
-- **REQ-066** Uniform allocation defaults to one root-population increment per allocation iteration;
-  utility-based allocation defaults to one replacement-width direct gap so ordinary utility rounds
-  do not leave most compiled sampler lanes idle.
+  seeds, reparents seedless work, and commits the planned work without host callbacks.
+- **REQ-064** Ready evaluations use scalar calls at width one and `jax.vmap` for larger
+  batches. Logical chains progress independently across slice-transition boundaries.
+- **REQ-065** Mask inactive lanes out of scientific state and likelihood counts.
+- **REQ-066** All allocation policies default to one root degree of additional allocation.
 - **REQ-067** The depth hot path does not repeatedly sort all stored samples; append-order samples
   are paired with a lightweight likelihood-order index and block reductions.
 - **REQ-068** Sample storage remains append ordered, and derived likelihood order is updated without
@@ -272,8 +269,8 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   individually or in normalized nonnegative weighted combinations.
 - **REQ-095** Allocation utilities use expectation-based block volumes and cumulative reductions
   rather than Monte Carlo evidence draws inside the depth loop.
-- **REQ-096** Work planning selects at most the fixed replacement width of parent contours per depth
-  iteration without a full sort of sample payloads.
+- **REQ-096** Plan eligible thread heads in bounded seed reservation windows without sorting
+  sample payloads or exposing a replacement count as an execution setting.
 - **REQ-097** Stationary seed eligibility is determined from each candidate's likelihood and
   recorded parent contour.
 - **REQ-098** Seed reuse is prevented only among simultaneous children of the same parent contour;
@@ -306,13 +303,11 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   completed, current-generation non-root chains, after at least 150 such replacements. Preserve
   partial windows and settings on compatible resume, independently of phantom retention. Use
   circular distances for periodic coordinates and scale drift and gradient consistently.
-- **REQ-106** Constrained chains are sampled at fixed replacement width and keep stable logical IDs
-  even though their likelihood-evaluation counts differ. Each physical likelihood call is a
-  fixed-width batch of the chains' ready proposals; finished lanes use `U=0.5` filler whose result
-  never enters scientific state or logical evaluation counts.
-- **REQ-107** Short or narrow chain batches retain complete-chain execution until representative
-  evidence shows that continuation bookkeeping is worthwhile; the current evidence-backed boundaries
-  are 32 slice transitions and eight lanes.
+- **REQ-106** Logical IDs and random streams are independent of the local runner's
+  `likelihood_batch_size`. Apply that cap to ready evaluations including roots, gradients
+  and Hessians. Discard filler results from scientific state, tuning and counts.
+- **REQ-107** Scheduled built-in samplers resume independent chains and refill finished
+  slots from queued work. Keep scalar and complete-chain reference implementations.
 - **REQ-108** Continuation batching preserves every chain's scalar PRNG stream, strict parent
   contour, stationary seed, generated phantom order, classic child, and logical likelihood count.
 - **REQ-109** Retained phantoms are the earliest generated intermediate states of a chain, are
@@ -350,8 +345,8 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 ## Defaults And Scientific Comparability
 
 - **REQ-122** Unless explicitly overridden, root out-degree is thirty times unit-hypercube
-  dimensionality, slice transitions are five times dimensionality, and replacement width is at most
-  the root degree and targets ten times dimensionality.
+  dimensionality and slice transitions are five times dimensionality. Preserve the internal
+  seed reservation horizon of the smaller of root degree and ten times dimensionality.
 - **REQ-123** Default evidence stopping uses `log1p(1e-3)` so v2 and v3 scientific comparisons use
   the same remaining-evidence condition.
 - **REQ-124** Benchmark comparisons explicitly report and match termination condition, root or
@@ -416,6 +411,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   and warm single-process and distributed wall time on those same challenging targets with
   inexpensive likelihoods. Pair seeds across settings and runners, report missed goals and
   show evidence and posterior errors alongside timing.
+- **REQ-265** The multi-node pulsar walkthrough fits the same 29-parameter timing model
+  locally and across workers. Keep the third campaign out of the fit, check the response
+  likelihood and dynamics against independent calculations, preserve posterior weights
+  in the forecast, and report worker utilization without machine identifiers.
 
 ## Model And Configuration Ownership
 
@@ -445,6 +444,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   accepting explicit zero likelihoods.
 - **REQ-157** Normal model evaluation maps NaN log-likelihoods to zero likelihood throughout
   sampling, retaining the prior mass of those regions.
+- **REQ-264** A model uses float32 by default or an explicitly selected float32 or float64
+  for unit-cube coordinates and unconstrained parameters. The choice survives compilation,
+  checkpoint resume and worker registration. Unsupported precision requests fail explicitly.
 
 ## Strict Constrained-Prior Sampling
 

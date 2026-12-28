@@ -76,7 +76,7 @@ DeterministicSampler.register_pytree()
 
 @pytest.mark.requirement("REQ-062", "REQ-063")
 def test_compiled_depth_signature_contains_only_runtime_dependencies():
-    """Materialised schedules own allocation policy and replacement width."""
+    """The compiled sampler receives only physical batching and run limits."""
     parameters = inspect.signature(depth._run_depth).parameters
     assert tuple(parameters) == (
         "state",
@@ -84,6 +84,7 @@ def test_compiled_depth_signature_contains_only_runtime_dependencies():
         "depth_cond",
         "max_samples",
         "max_batches",
+        "likelihood_batch_size",
     )
 
 
@@ -1410,7 +1411,6 @@ def test_seed_publication_preserves_frozen_thread_target():
     sampler = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=2,
         initial_capacity=64,
         unlimited_samples=True,
@@ -1742,7 +1742,6 @@ def test_depth_epoch_appends_without_reordering_coordinate_payload():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=3,
         initial_capacity=3,
         sampler=DeterministicSampler(),
@@ -1922,7 +1921,6 @@ def test_partial_batch_respects_non_multiple_max_samples():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=2,
         max_samples=3,
         initial_capacity=4,
         sampler=DeterministicSampler(),
@@ -1948,7 +1946,6 @@ def test_outer_target_uses_fixed_initial_degree_not_mutable_root_degree():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=1,
         max_samples=20,
         initial_capacity=20,
@@ -1975,7 +1972,6 @@ def test_first_uniform_depth_view_uses_zero_based_allocation_target():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=2,
         sampler=DeterministicSampler(),
     )
@@ -2003,7 +1999,6 @@ def test_resume_uses_stored_key_and_matches_uninterrupted_run():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=8,
         initial_capacity=4,
         sampler=DeterministicSampler(),
@@ -2034,7 +2029,6 @@ def test_python_goal_loop_reports_terminal_depth_budget_without_iteration():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=2,
         initial_capacity=2,
         sampler=DeterministicSampler(),
@@ -2058,7 +2052,6 @@ def test_filled_target_advances_allocation_without_exposing_user_goal():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         delta_K=1,
         max_samples=4,
         initial_capacity=4,
@@ -2125,36 +2118,33 @@ def test_sample_storage_modes_are_explicit_and_inspectable():
     finite_default = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         sampler=DeterministicSampler(),
     )
     finite_default_config = finite_default._resolve_config(finite_default.model, (), None)
     assert finite_default_config.max_samples == 2 * run_config.SAMPLES_PER_ROOT
-    assert finite_default_config.initial_capacity == 2 + run_config.INITIAL_BATCHES
+    assert finite_default_config.initial_capacity == 2 + 2 * run_config.INITIAL_BATCHES
     assert finite_default_config.delta_K == 2
     assert not finite_default.unlimited_samples
 
     finite_large = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=5000,
         sampler=DeterministicSampler(),
     )
     finite_large_config = finite_large._resolve_config(finite_large.model, (), None)
     assert finite_large_config.max_samples == 5000
-    assert finite_large_config.initial_capacity == 2 + run_config.INITIAL_BATCHES
+    assert finite_large_config.initial_capacity == 2 + 2 * run_config.INITIAL_BATCHES
 
     unlimited = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         unlimited_samples=True,
         sampler=DeterministicSampler(),
     )
     unlimited_config = unlimited._resolve_config(unlimited.model, (), None)
     assert unlimited_config.max_samples is None
-    assert unlimited_config.initial_capacity == 2 + run_config.INITIAL_BATCHES
+    assert unlimited_config.initial_capacity == 2 + 2 * run_config.INITIAL_BATCHES
 
     with pytest.raises(ValueError, match="conflicts"):
         NestedSampler(
@@ -2178,7 +2168,6 @@ def test_compiled_depth_classifies_normal_growth_and_terminal_returns():
     common = {
         "model": make_toy_model(),
         "root_allocation_degree": 2,
-        "replacement_width": 1,
         "delta_K": 1,
         "sampler": DeterministicSampler(),
     }
@@ -2245,7 +2234,6 @@ def test_unlimited_growth_matches_preallocated_scientific_continuation(width, in
     common = {
         "model": make_toy_model(),
         "root_allocation_degree": 2,
-        "replacement_width": width,
         "delta_K": width,
         "unlimited_samples": True,
         "sampler": DeterministicSampler(),
@@ -2297,7 +2285,6 @@ def test_finite_capacity_terminates_below_and_exactly_at_hard_maximum():
     common = {
         "model": make_toy_model(),
         "root_allocation_degree": 2,
-        "replacement_width": 2,
         "delta_K": 2,
         "sampler": DeterministicSampler(),
     }
@@ -2339,7 +2326,6 @@ def test_state_checkpoint_round_trip_preserves_resume_key_and_order():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=4,
         sampler=DeterministicSampler(),
     )
@@ -2365,7 +2351,6 @@ def test_whitening_survives_checkpoint_growth_and_resume():
     common = {
         "model": model,
         "root_allocation_degree": 6,
-        "replacement_width": 2,
         "delta_K": 2,
         "unlimited_samples": True,
         "sampler": sampler,
@@ -2456,7 +2441,6 @@ def test_public_scientific_data_objects_are_frozen_and_slotted():
     ns = NestedSampler(
         model=make_toy_model(),
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=3,
         initial_capacity=3,
         sampler=DeterministicSampler(),
@@ -2483,7 +2467,7 @@ def test_parallel_replacement_delegates_batching_without_sequential_map():
     depth_source = inspect.getsource(depth)
     sampler_source = inspect.getsource(constrained_sampler)
     assert "sample_request(" in depth_source
-    assert "_continue_slice_chains(" in sampler_source
+    assert "run_chains(" in sampler_source
     assert "jax.lax.map(" not in depth_source
     assert "jax.lax.map(" not in sampler_source
 
@@ -2523,7 +2507,6 @@ def test_additional_retained_phantoms_leave_classic_run_invariant():
     common = {
         "model": model,
         "root_allocation_degree": 4,
-        "replacement_width": 2,
         "max_samples": 6,
         "initial_capacity": 6,
         "depth_condition": DepthCondition(),

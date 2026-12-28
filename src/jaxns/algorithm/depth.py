@@ -2293,6 +2293,7 @@ def _sample_work_batch(
         state: State,
         sampler: AbstractSampler,
         work: CoreWorkBatch,
+        likelihood_batch_size: int | None = None,
 ) -> ConstrainedSampleBatch:
     """Execute the planned batch through the sampler-owned batch strategy."""
     keys = jax.random.split(key, work.seed_idx.shape[0])
@@ -2321,6 +2322,7 @@ def _sample_work_batch(
         model=state.model,
         args=state.args,
         params=state.params,
+        likelihood_batch_size=likelihood_batch_size,
     )
 
 
@@ -2728,7 +2730,7 @@ def _continue_schedule_round(
 @partial(
     jax.jit,
     inline=True,
-    static_argnames=("max_samples", "max_batches"),
+    static_argnames=("max_samples", "max_batches", "likelihood_batch_size"),
 )
 def _run_depth(
         state: State,
@@ -2737,6 +2739,7 @@ def _run_depth(
         *,
         max_samples: int | None,
         max_batches: int | None = None,
+        likelihood_batch_size: int | None = None,
 ) -> State:
     """Run one allocation depth epoch entirely in compiled JAX.
 
@@ -2804,6 +2807,7 @@ def _run_depth(
             sampling_state,
             sampler,
             work,
+            likelihood_batch_size,
         )
         insert_idx = carry.state.num_samples
         next_state = _accept_work_batch(

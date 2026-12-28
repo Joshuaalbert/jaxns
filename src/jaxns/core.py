@@ -48,6 +48,7 @@ from jaxns.run_config import (
     resolve_run_config,
 )
 from jaxns.run_control import INTERRUPT_BATCHES, DeferredSIGINT
+from jaxns.sampling.evaluation import validate_batch_size
 from jaxns.state import State
 from jaxns.types import PRNGKey
 
@@ -85,6 +86,11 @@ def _ensure_thread_schedule(
 class NestedSampler(PureDataclassPytree):
     """Object-oriented configuration and Python goal-loop driver.
 
+    The scheduler fills ready thread heads automatically. The keyword-only
+    likelihood_batch_size bounds model calls, including roots and derivatives.
+    One preserves scalar conditional execution. None uses automatic batching.
+    delta_K defaults to the initial root degree for every allocation policy.
+
     Sample arrays have a static leading dimension during each compiled depth
     call. Finite storage is the default: ``max_samples`` is a hard maximum and
     physical buffers grow only up to it. Set ``unlimited_samples=True`` to opt
@@ -105,7 +111,7 @@ class NestedSampler(PureDataclassPytree):
     model: Model
     root_allocation_degree: int | None = None
     max_samples: int | None = None
-    replacement_width: int | None = None
+    likelihood_batch_size: int | None = dataclasses.field(default=None, kw_only=True)
     sampler: AbstractSampler | None = None
     depth_condition: DepthCondition | None = None
     collect_phantom_samples: bool = False
@@ -116,6 +122,7 @@ class NestedSampler(PureDataclassPytree):
     verbose: bool = False
 
     def __post_init__(self):
+        validate_batch_size(self.likelihood_batch_size)
         if self.depth_condition is None:
             self.depth_condition = default_depth_condition()
 
@@ -133,7 +140,6 @@ class NestedSampler(PureDataclassPytree):
             args=args,
             params=params,
             root_allocation_degree=self.root_allocation_degree,
-            replacement_width=self.replacement_width,
             max_samples=self.max_samples,
             sampler=self.sampler,
             collect_phantom_samples=self.collect_phantom_samples,
@@ -150,7 +156,7 @@ class NestedSampler(PureDataclassPytree):
             [
                 "root_allocation_degree",
                 "max_samples",
-                "replacement_width",
+                "likelihood_batch_size",
                 "collect_phantom_samples",
                 "allocation_target",
                 "delta_K",
@@ -204,6 +210,7 @@ class NestedSampler(PureDataclassPytree):
             root_degree=config.root_allocation_degree,
             sample_capacity=config.initial_capacity,
             num_phantom=config.num_phantom_samples,
+            likelihood_batch_size=self.likelihood_batch_size,
         )
         return dataclasses.replace(
             state,
@@ -450,7 +457,7 @@ class NestedSampler(PureDataclassPytree):
                     state = _ensure_thread_schedule(
                         state,
                         depth_cond,
-                        replacement_width=int(config.replacement_width),
+                        replacement_width=int(config.planning_width),
                         allocation_target=config.allocation_target,
                         root_degree=int(config.root_allocation_degree),
                         delta_K=int(config.delta_K),
@@ -460,6 +467,7 @@ class NestedSampler(PureDataclassPytree):
                         config.sampler,
                         depth_cond,
                         max_samples=config.max_samples,
+                        likelihood_batch_size=self.likelihood_batch_size,
                         max_batches=(
                             INTERRUPT_BATCHES if checkpoint_manager is not None else None
                         ),
@@ -473,7 +481,7 @@ class NestedSampler(PureDataclassPytree):
                             break
                         capacity = state.samples.log_likelihoods.shape[0]
                         required_capacity = int(state.num_samples) + int(
-                            config.replacement_width
+                            config.planning_width
                         )
                         new_capacity = max(2 * capacity, required_capacity)
                         if config.max_samples is not None:
@@ -517,7 +525,7 @@ class NestedSampler(PureDataclassPytree):
                     ):
                         state = _grow_continuation_storage(
                             state,
-                            int(config.replacement_width),
+                            int(config.planning_width),
                         )
                         continue
                     if (
@@ -528,7 +536,7 @@ class NestedSampler(PureDataclassPytree):
                     ):
                         state = _grow_start_seed_storage(
                             state,
-                            int(config.replacement_width),
+                            int(config.planning_width),
                         )
                         continue
                     source_published = False
@@ -569,7 +577,7 @@ class NestedSampler(PureDataclassPytree):
                                 state,
                                 previous,
                                 depth_cond,
-                                replacement_width=int(config.replacement_width),
+                                replacement_width=int(config.planning_width),
                             )
                             schedule = state.scheduler_data
                             if schedule is None:

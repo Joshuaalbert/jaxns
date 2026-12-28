@@ -9,17 +9,16 @@ from typing import Any
 import jax
 from jax import numpy as jnp
 from jax import random
-from jax.flatten_util import ravel_pytree
 
 from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
 from jaxns.pytree import PureDataclassPytree, TreeField
 from jaxns.samples import PhantomSamples, SeedPoint
-from jaxns.sampling.batching import (
-    sample_complete_chains as _sample_complete_chains,
-)
+from jaxns.sampling.batching import sample_complete_chains
 from jaxns.sampling.continuation import (
-    _continue_slice_chains,
+    SLICES,
+    Continuation,
+    run_chains,
 )
 from jaxns.sampling.covariance import (
     ContourCovariance,
@@ -27,17 +26,21 @@ from jaxns.sampling.covariance import (
     empty_covariance,
     population_direction,
 )
+from jaxns.sampling.differentiated import HESSIAN, REFLECTION
+from jaxns.sampling.evaluation import SCALAR, EvaluationBatch
 from jaxns.sampling.gradient import hessian_slice_chain, midpoint_trajectory
 from jaxns.sampling.protocol import (
     ConstrainedSampleBatch,
     ConstrainedSampleRequest,
 )
 from jaxns.sampling.reflection import (
-    STEP_RATIO,
     ReflectionPolicy,
     ReflectionStats,
     ReflectionTuning,
-    squared_jump,
+    finish_reflection,
+    reflection_direction,
+    reflection_inputs,
+    reflection_schedule,
 )
 from jaxns.sampling.slice import (
     _new_proposal,
@@ -63,6 +66,10 @@ MIN_CONTINUATION_CHAINS = 8
 
 class AbstractSampler(ABC):
     """Stateless, pure transitions from stationary seeds to classic children."""
+
+    def _continuation(self) -> Continuation | None:
+        """Return the resumable implementation, or use the custom scalar fallback."""
+        return None
 
     @abstractmethod
     def num_phantom(self) -> int:
@@ -136,7 +143,7 @@ class AbstractSampler(ABC):
         Subclasses may override this when they can preserve their scalar law
         while scheduling likelihood evaluations more efficiently.
         """
-        return _sample_complete_chains(
+        return sample_complete_chains(
             self,
             request,
             model=model,
@@ -310,24 +317,16 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
         if self._periodic and len(self._periodic) != dimension:
             raise ValueError("Periodic U-space topology does not match model dimension.")
 
+    def _continuation(self) -> Continuation | None:
+        return HESSIAN if self.use_exact_hessian else SLICES
+
     def get_samples(
-        self, request: ConstrainedSampleRequest, *, model: Model, args=(), params=None
+        self, request: ConstrainedSampleRequest, *, model: Model, args=(), params=None,
     ) -> ConstrainedSampleBatch:
-        # Continuation precomputes directions. A local Hessian changes after
-        # each accepted endpoint, so it uses the scalar/vmapped chain instead.
-        if (
-            self.use_exact_hessian
-            or self.num_slices < MIN_CONTINUATION_SLICES
-            or request.log_L_constraints.shape[0] < MIN_CONTINUATION_CHAINS
-        ):
-            return _sample_complete_chains(
-                self,
-                request,
-                model=model,
-                args=args,
-                params=params,
-            )
-        return _continue_slice_chains(self, request, model=model, args=args, params=params)
+        width = request.valid.shape[0]
+        if width >= MIN_CONTINUATION_CHAINS and self.num_slices >= MIN_CONTINUATION_SLICES:
+            return run_chains(self, request, model=model, args=args, params=params)
+        return sample_complete_chains(self, request, model=model, args=args, params=params)
 
     def get_sample(
         self,
@@ -351,13 +350,14 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
         )
 
     def _get_sample_in_context(
-        self, key, log_L_constraint, seed_point, context, seed_id, *, model, args, params
+        self, key, log_L_constraint, seed_point, context, seed_id, *, model, args, params,
+        batch: EvaluationBatch = SCALAR,
     ):
         def likelihood(u):
             return model.log_likelihood(u, args=args, params=params)
 
         if self.use_exact_hessian:
-            point, unravel = ravel_pytree(seed_point.U0)
+            point, unravel = batch.flatten_points(seed_point.U0)
             x, log_l, calls, (points, values) = hessian_slice_chain(
                 key,
                 point,
@@ -368,15 +368,16 @@ class UniDimSliceSampler(AbstractSampler, PureDataclassPytree):
                 self._periodic,
                 None if context is None else context.peak,
                 self.hessian_dimension,
+                batch=batch,
             )
             p = self.num_phantom_samples
             return (
-                unravel(x),
+                batch.per_chain(unravel)(x),
                 log_l,
                 calls,
                 PhantomSamples(
-                    U_samples=jax.vmap(unravel)(points[:p]),
-                    log_L=values[:p],
+                    U_samples=batch.scan_axes(jax.vmap(batch.per_chain(unravel))(points[:p])),
+                    log_L=batch.scan_axes(values[:p]),
                     valid_mask=jnp.asarray(p > 0),
                 ),
             )
@@ -544,6 +545,9 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
         )
         return ReflectionTuning.initial(policy, dimension)
 
+    def _continuation(self) -> Continuation | None:
+        return REFLECTION
+
     def get_sample(
         self,
         key: jax.Array,
@@ -562,130 +566,95 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
     def _sample_chain(
         self, key: jax.Array, log_L_constraint: FloatArray, seed_point: SeedPoint,
         context: DirectionContext | None, seed_id: IntArray | None, *, model: Model, args, params,
+        batch: EvaluationBatch = SCALAR,
     ) -> tuple[tuple[UType, FloatArray, IntArray, PhantomSamples], ReflectionStats | None]:
-        point, unravel = ravel_pytree(seed_point.U0)
+        point, unravel = batch.flatten_points(seed_point.U0)
         # Direct calls lack the runner's resolved configuration. The flattened
         # seed size is static even when the chain is traced under vmap.
-        num_cycles = self._cycle_count(point.size)
+        dimension = point.shape[-1]
+        num_cycles = self._cycle_count(dimension)
         if self.num_phantom_samples >= num_cycles:
             raise ValueError("num_phantom_samples must exclude the final cycle.")
         settings = None if context is None else context.reflection
         scale = None
-        levels = None
-        if settings is not None:
-            if self.adapt_velocity:
-                scale = settings.velocity_scale.astype(point.dtype)
-            if self.adapt_step_size:
-                # Reserve a separate stream so changing the step policy does
-                # not change the chord, velocity or jitter keys.
-                levels = random.randint(
-                    random.fold_in(key, 0x73746570), (num_cycles,), 0, 3
-                )
+        if settings is not None and self.adapt_velocity:
+            scale = settings.velocity_scale.astype(point.dtype)
 
         def likelihood(x):
             return model.log_likelihood(unravel(x), args=args, params=params)
 
         gradient = jax.grad(likelihood)
-        if self.coordinate_slices:
-            # A dense chord can be short solely because it crosses one stiff
-            # axis. Visit every axis once per sweep so flat directions also
-            # get full chords. Draw the order independently of the seed,
-            # the contour and the midpoint velocities. Each conditional chord
-            # preserves the constrained prior for every fixed order.
-            count = num_cycles * self.slices_per_cycle
-            sweeps = (count + point.size - 1) // point.size
-            order_key = random.fold_in(key, 0x61786573)  # Independent "axes" PRNG stream.
-            order_keys = random.split(order_key, sweeps)
-            order = jax.vmap(lambda k: random.permutation(k, point.size))(order_keys)
-            axes = order.reshape(-1)[:count].reshape(num_cycles, self.slices_per_cycle)
-        else:
-            axes = None
 
-        totals = None
-        if settings is not None:
-            # Carry three totals in the scan to avoid storing one displacement
-            # vector per cycle. Velocity-only tuning leaves these totals zero.
-            totals = (
-                jnp.zeros(3, mp_policy.count_dtype),
-                jnp.zeros(3, mp_policy.count_dtype),
-                jnp.zeros((3, point.size), mp_policy.measure_dtype),
+        @batch.per_chain
+        def schedule(key):
+            return reflection_schedule(self, key, dimension, num_cycles, settings)
+
+        @batch.per_chain
+        def cycle_inputs(cycle_key, level):
+            return reflection_inputs(self, cycle_key, level, dimension, point.dtype, settings)
+
+        @batch.per_chain
+        def direction(key, axis):
+            return reflection_direction(self, key, axis, dimension, point.dtype)
+
+        def chord(current, inputs):
+            x, _, calls = current
+            proposal_key, v = direction(*inputs)
+            y, log_l, cost = _new_proposal(
+                proposal_key, TreeField(x), TreeField(v), log_L_constraint,
+                likelihood, self._periodic, batch=batch,
             )
+            return (y.tree, log_l.astype(seed_point.log_L0.dtype), calls + cost), None
+
+        @batch.per_chain
+        def finish(x, log_l, y, value, contour, level, cost, totals):
+            return finish_reflection(self, x, log_l, y, value, contour, level, cost, totals)
 
         def cycle(carry, inputs):
             current, totals = carry
             cycle_key, chord_axes, level = inputs
-            slice_key, velocity_key, time_key = random.split(cycle_key, 3)
-
-            def chord(current, inputs):
-                key, axis = inputs
-                x, _, calls = current
-                direction_key, proposal_key = random.split(key)
-                if self.coordinate_slices:
-                    v = jax.nn.one_hot(axis, x.size, dtype=x.dtype)
-                else:
-                    v = random.normal(direction_key, x.shape, dtype=x.dtype)
-                    v = v / jnp.linalg.norm(v)
-                y, log_l, cost = _new_proposal(
-                    proposal_key,
-                    TreeField(x),
-                    TreeField(v),
-                    log_L_constraint,
-                    likelihood,
-                    self._periodic,
-                )
-                return (y.tree, log_l.astype(seed_point.log_L0.dtype), calls + cost), None
-
+            keys, velocity, step = cycle_inputs(cycle_key, level)
             (x, log_l, calls), _ = jax.lax.scan(
-                chord,
-                current,
-                (random.split(slice_key, self.slices_per_cycle), chord_axes),
+                chord, current, batch.scan_axes((keys, chord_axes)),
             )
-            velocity = random.normal(velocity_key, x.shape, dtype=x.dtype)
-            step = self.step_size
-            if level is not None:
-                ratio = jnp.asarray(STEP_RATIO, x.dtype)
-                step = settings.step_size.astype(x.dtype) * ratio ** (level - 1)
-            step *= random.uniform(time_key, dtype=x.dtype, minval=0.8, maxval=1.2)
             y, _ = midpoint_trajectory(
-                x, velocity, step, self.num_bounces, gradient, self._periodic, velocity_scale=scale
+                x, velocity, step, self.num_bounces, gradient, self._periodic,
+                velocity_scale=scale, batch=batch,
             )
-            value = likelihood(y).astype(log_l.dtype)
-            # Volume and Gaussian velocity density are preserved. Only endpoint
-            # support enters MH, even if a midpoint is outside the contour.
-            accept = jnp.isfinite(value) & (value > log_L_constraint)
-            retained = jnp.where(accept, y, x)
-            log_l = jnp.where(accept, value, log_l)
+            value = batch.evaluate(lambda u: likelihood(u).astype(log_l.dtype), y, log_l)
             calls += self.num_bounces + 1
-            if level is not None:
-                # A rejection contributes zero even if its preceding chord
-                # travelled far. Charge the entire cycle to this step size.
-                tag = jax.nn.one_hot(level, 3, dtype=mp_policy.count_dtype)
-                counts, costs, jumps = totals
-                delta = squared_jump(x, retained, self._periodic)
-                totals = (
-                    counts + tag,
-                    costs + tag * (calls - current[2]),
-                    jumps + tag[:, None] * delta,
-                )
+            retained, log_l, totals = finish(
+                x, log_l, y, value, log_L_constraint, level, calls - current[2], totals,
+            )
             return ((retained, log_l, calls), totals), (retained, log_l)
 
-        initial = (point, seed_point.log_L0, jnp.asarray(0, mp_policy.count_dtype))
+        totals = None
+        if settings is not None:
+            # Only the three tuning totals survive across cycles.
+            groups = (*point.shape[:-1], 3)
+            totals = (
+                jnp.zeros(groups, mp_policy.count_dtype),
+                jnp.zeros(groups, mp_policy.count_dtype),
+                jnp.zeros((*groups, dimension), mp_policy.measure_dtype),
+            )
+        initial = (point, seed_point.log_L0, jnp.zeros_like(log_L_constraint, mp_policy.count_dtype))
         ((x, log_l, calls), totals), (points, values) = jax.lax.scan(
-            cycle, (initial, totals), (random.split(key, num_cycles), axes, levels)
+            cycle, (initial, totals), batch.scan_axes(schedule(key)),
         )
         stats = None
         if settings is not None:
             stats = ReflectionStats(
-                settings.generation, point.astype(mp_policy.measure_dtype), *totals
+                jnp.broadcast_to(settings.generation, point.shape[:-1]),
+                point.astype(mp_policy.measure_dtype), *totals,
             )
         p = self.num_phantom_samples
         result = (
-            unravel(x),
+            batch.per_chain(unravel)(x),
             log_l,
             calls,
             PhantomSamples(
-                U_samples=jax.vmap(unravel)(points[:p]),
-                log_L=values[:p],
+                U_samples=batch.scan_axes(jax.vmap(batch.per_chain(unravel))(points[:p])),
+                log_L=batch.scan_axes(values[:p]),
                 valid_mask=jnp.asarray(p > 0),
             ),
         )

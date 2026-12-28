@@ -13,7 +13,7 @@ from jax import numpy as jnp
 
 import jaxns.checkpoint as checkpoint_module
 from cicd.tests.core_fixtures import make_state
-from cicd.tests.distributed_support import make_toy_model
+from cicd.tests.distributed_support import make_periodic_model, make_toy_model
 from jaxns.algorithm.depth import CoreWorkBatch
 from jaxns.checkpoint import (
     CHECKPOINT_CADENCE_SECONDS,
@@ -305,7 +305,6 @@ def test_local_automatic_resume_matches_uninterrupted_random_stream(tmp_path):
     nested_sampler = NestedSampler(
         model=model,
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=10,
         initial_capacity=4,
         sampler=sampler,
@@ -335,15 +334,14 @@ def test_local_automatic_resume_matches_uninterrupted_random_stream(tmp_path):
     _assert_same_tree(resumed, uninterrupted)
 
 
-@pytest.mark.requirement("REQ-084", "REQ-085", "REQ-215")
+@pytest.mark.requirement("REQ-084", "REQ-085", "REQ-215", "REQ-264")
 def test_run_single_iteration_automatically_loads_and_advances_checkpoint(
         tmp_path,
 ):
-    model = make_toy_model()
+    model = make_periodic_model(base_dtype=jnp.float64)
     nested_sampler = NestedSampler(
         model=model,
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=6,
         initial_capacity=6,
         sampler=UniDimSliceSampler(num_slices=2),
@@ -353,11 +351,15 @@ def test_run_single_iteration_automatically_loads_and_advances_checkpoint(
         checkpoint_dir=tmp_path,
     )
     expected = nested_sampler.run_single_iteration(first)
-    unrelated = nested_sampler.initialise(jax.random.PRNGKey(999))
-    resumed = nested_sampler.run_single_iteration(
+    # The checkpoint owns the precision even when the new runner uses the default.
+    other = dataclasses.replace(nested_sampler, model=make_periodic_model())
+    unrelated = other.initialise(jax.random.PRNGKey(999))
+    resumed = other.run_single_iteration(
         unrelated,
         checkpoint_dir=tmp_path,
     )
+    assert resumed.model.base_dtype == jnp.float64
+    assert resumed.samples.U_samples["angle"].dtype == jnp.float64
     _assert_same_tree(resumed, expected)
 
 

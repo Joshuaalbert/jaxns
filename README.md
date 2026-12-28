@@ -161,12 +161,19 @@ The runner accepts `sampler=UniDimSliceSampler(num_slices=90)` or
 per cycle. The runner learns the step size and keeps unit velocity scales.
 Set `adapt_velocity=True` to learn diagonal scales or `adapt_step_size=False`
 to keep the initial central step.
+For an expensive model, try `likelihood_batch_size=4` on `NestedSampler`.
+Use one for scalar conditional likelihoods. Both samplers share this option.
+The allocation increment `delta_K` defaults to the number of roots.
 Exact-Hessian directions are opt-in through
 `UniDimSliceSampler(num_slices=90, use_exact_hessian=True)`. The sampler
 settings and derivative costs are described in the
 [constrained sampler guide](docs/user-guide/constrained_samplers.rst).
 The [benchmark examples](benchmarks/README.md) compare these defaults on
 curved and multimodal likelihoods and show how to time a local or distributed run.
+
+For a full multi-node experiment, [time a pulsar binary orbiting a spinning black
+hole](showcase/pulsar/README.md). Fit 29 parameters across GPU and CPU workers,
+check the evidence independently, then explore the orbits and posterior in a browser.
 
 ```python
 from jaxns.core import NestedSampler

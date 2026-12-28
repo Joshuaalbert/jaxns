@@ -27,7 +27,6 @@ def main() -> None:
     sampler = NestedSampler(
         model=model,
         root_allocation_degree=8,
-        replacement_width=4,
         max_samples=32,
         collect_phantom_samples=True,
     )
