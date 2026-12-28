@@ -36,8 +36,8 @@ status queries run outside the timer.
 
 ## Continuous refill and scaling for issue #329
 
-On Dorrie (Neoverse V2, Python 3.12, JAX 0.10.0), the clients and workers
-shared a host using local IPC. The CPU affinity mask covered four cores for
+The clients and workers shared one Neoverse V2 host using local IPC,
+Python 3.12 and JAX 0.10.0. The CPU affinity mask covered four cores for
 a single worker and eight for larger pools. Each worker had one logical CPU
 device. JAX x64 was enabled with the default float32 cube coordinates.
 There was other CPU activity on the machine. No GPU or inter-node link
@@ -120,7 +120,7 @@ largest absolute difference in log evidence was 1.82 × 10⁻¹².
 
 ## Earlier transport measurements before continuous refill
 
-Dorrie, Neoverse V2, Python 3.12, JAX 0.10.0, x64. Each scalar CPU
+Neoverse V2, Python 3.12, JAX 0.10.0, x64. Each scalar CPU
 worker used one logical JAX device. The scientific clients used IPC and
 the worker nodes used TCP loopback. Times are medians of three warm
 repetitions at `94bf95a` against `bf93690`, before the additional root
