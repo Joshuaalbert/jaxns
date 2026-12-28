@@ -75,6 +75,7 @@ def _validate(config: RuntimeConfig) -> int:
         "workers": [
             {
                 "batch_size": worker.batch_size,
+                "likelihood_batch_size": worker.likelihood_batch_size or worker.batch_size,
                 "device": worker.device,
                 "platform": worker.platform,
             }

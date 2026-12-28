@@ -9,7 +9,7 @@ from jaxns.algorithm.race_tree import initialise_likelihood_order
 from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
 from jaxns.samples import PhantomSamples, Samples
-from jaxns.sampling.prior import sample_prior
+from jaxns.sampling.prior import sample_prior_batch
 from jaxns.state import State
 from jaxns.types import PRNGKey
 
@@ -20,6 +20,7 @@ from jaxns.types import PRNGKey
         "root_degree",
         "sample_capacity",
         "num_phantom",
+        "likelihood_batch_size",
     ),
 )
 def _sample_init_state(
@@ -31,13 +32,13 @@ def _sample_init_state(
         root_degree: int,
         sample_capacity: int,
         num_phantom: int,
+        likelihood_batch_size: int | None = None,
 ) -> State:
-    """Draw the root sentinel children with a single vectorised prior call."""
-
-    U_samples, log_likelihoods, num_evals = jax.vmap(
-        lambda root_key: sample_prior(root_key, model, args, params)
-    )(
-        jax.random.split(key, root_degree)
+    """Draw each root once, respecting the model's physical batch limit."""
+    U_samples, log_likelihoods, num_evals = sample_prior_batch(
+        jax.random.split(key, root_degree), model, args, params,
+        valid=jnp.ones(root_degree, dtype=bool),
+        likelihood_batch_size=likelihood_batch_size or 32,
     )
     return _build_init_state(
         model,

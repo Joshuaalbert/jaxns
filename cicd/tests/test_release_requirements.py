@@ -90,7 +90,7 @@ def test_evidence_mass_is_nonnegative_and_posterior_is_normalized():
 ])
 def test_completed_race_law_depends_on_edges_not_allocation_policy(allocation_target):
     runner = NestedSampler(
-        model=make_toy_model(), root_allocation_degree=8, replacement_width=2,
+        model=make_toy_model(), root_allocation_degree=8,
         delta_K=8, max_samples=128, initial_capacity=128,
         sampler=UniDimSliceSampler(num_slices=2),
         depth_condition=DepthCondition(dlogZ=jnp.asarray(0.2)),
@@ -132,7 +132,7 @@ def test_completed_race_law_depends_on_edges_not_allocation_policy(allocation_ta
 @pytest.mark.requirement("REQ-204", "REQ-237", "REQ-245")
 def test_final_phantom_inference_leaves_state_and_continuation_unchanged():
     runner = NestedSampler(
-        model=make_toy_model(), root_allocation_degree=16, replacement_width=2,
+        model=make_toy_model(), root_allocation_degree=16,
         sampler=UniDimSliceSampler(num_slices=4), collect_phantom_samples=True,
         max_samples=256, initial_capacity=256,
         depth_condition=DepthCondition(dlogZ=jnp.asarray(0.2)),

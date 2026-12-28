@@ -6,8 +6,8 @@ import json
 import math
 import os
 import platform
+import re
 import resource
-import socket
 import subprocess
 import sys
 import time
@@ -50,10 +50,11 @@ def budgets(runner: NestedSampler | DistributedNestedSampler, mode: str) -> dict
         collect_phantom_samples=runner.collect_phantom_samples,
         allocation_target=runner.allocation_target, delta_K=runner.delta_K,
         initial_capacity=runner.initial_capacity, unlimited_samples=runner.unlimited_samples,
-        replacement_width=runner.replacement_width if mode == "local" else None,
     )
     return {
-        "roots": settings.root_allocation_degree, "width": settings.replacement_width,
+        "roots": settings.root_allocation_degree, "likelihood_batch_size": (
+            runner.likelihood_batch_size if mode == "local" else None
+        ),
         "delta_K": settings.delta_K, "max_samples": settings.max_samples,
         "initial_capacity": settings.initial_capacity, "dimension": settings.dimension,
         "kernel": repr(settings.sampler), "phantoms": settings.num_phantom_samples,
@@ -116,6 +117,21 @@ def workers(config: Path | None) -> list[dict]:
     return pool
 
 
+def execution_metadata(pool: list[dict]) -> dict:
+    """Keep the execution layout, without worker names, hostnames or flag paths."""
+    # Pool identity still matters for the before/after consistency check in timing().
+    # Device selectors can be UUIDs and free-form XLA options can include user paths.
+    flags = os.environ.get("XLA_FLAGS", "").split()
+    return {
+        "machine": f"{platform.system()}-{platform.machine()}",
+        "xla_flags": [f for f in flags if re.fullmatch(r"--[\w-]+(?:=(?:\d+|true|false))?", f)],
+        "workers": [
+            {k: w[k] for k in ("platform", "batch_size", "likelihood_batch_size")}
+            for w in pool
+        ],
+    }
+
+
 def timing(
     runner: NestedSampler | DistributedNestedSampler, name: str, config: Path | None, seed: int,
 ) -> dict:
@@ -141,7 +157,7 @@ def timing(
 
     after = workers(config)
     for old, new in zip(before, after, strict=True):
-        for field in ("worker_id", "process_id", "batch_size"):
+        for field in ("worker_id", "process_id", "batch_size", "likelihood_batch_size"):
             if old[field] != new[field]:
                 raise RuntimeError("Worker pool changed during the run.")
     worker_compile = sum(w["compile_s"] for w in after) - sum(w["compile_s"] for w in before)
@@ -175,14 +191,12 @@ def run_cell(args: argparse.Namespace, name: str, allocation: str, sampler: str)
         "suite": args.suite, "mode": mode, "allocation": allocation, "sampler": sampler,
         "target": args.target, "seeds": args.seeds,
         "jaxns": version("jaxns"), "jax": jax.__version__, "jaxlib": jax.lib.__version__,
-        "python": platform.python_version(), "machine": platform.platform(),
-        "host": socket.gethostname(),
+        "python": platform.python_version(),
         "device": jax.devices()[0].device_kind, "backend": jax.default_backend(),
         "cpu_affinity": sorted(os.sched_getaffinity(0)) if sys.platform == "linux" else None,
-        "xla_flags": os.environ.get("XLA_FLAGS", ""), "x64": jax.config.x64_enabled,
+        "x64": jax.config.x64_enabled,
         "cube_dtype": str(jax.tree.leaves(model.sample_U(jax.random.PRNGKey(0)))[0].dtype),
-        "workers": [{k: w[k] for k in ("worker_id", "platform", "device", "batch_size")}
-                    for w in pool],
+        **execution_metadata(pool),
         **budgets(runner, mode),
     }
     args.output.mkdir(parents=True, exist_ok=True)

@@ -24,6 +24,7 @@ class WorkerConfig:
     platform: str
     device: str
     batch_size: int
+    likelihood_batch_size: int | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -255,12 +256,15 @@ def _worker_configs(
             raise ValueError(f"workers[{index}] must be a table.")
         _reject_unknown(
             item,
-            {"platform", "device", "batch_size"},
+            {"platform", "device", "batch_size", "likelihood_batch_size"},
             f"workers[{index}]",
         )
         platform = item.get("platform")
         device = item.get("device", "0")
-        batch_size = item.get("batch_size", 1)
+        size = item.get("likelihood_batch_size")
+        if size is not None and (type(size) is not int or size < 1):
+            raise ValueError(f"workers[{index}].likelihood_batch_size must be positive.")
+        batch_size = item.get("batch_size", size or 1)
         if type(platform) is not str or platform not in ("cpu", "gpu", "tpu"):
             raise ValueError(f"workers[{index}].platform must be cpu, gpu, or tpu.")
         if type(device) not in (str, int):
@@ -284,6 +288,7 @@ def _worker_configs(
             platform=platform,
             device=str(device),
             batch_size=batch_size,
+            likelihood_batch_size=size,
         )
         name = worker_name(worker)
         if name in names:

@@ -305,7 +305,6 @@ def test_local_automatic_resume_matches_uninterrupted_random_stream(tmp_path):
     nested_sampler = NestedSampler(
         model=model,
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=10,
         initial_capacity=4,
         sampler=sampler,
@@ -343,7 +342,6 @@ def test_run_single_iteration_automatically_loads_and_advances_checkpoint(
     nested_sampler = NestedSampler(
         model=model,
         root_allocation_degree=2,
-        replacement_width=1,
         max_samples=6,
         initial_capacity=6,
         sampler=UniDimSliceSampler(num_slices=2),
