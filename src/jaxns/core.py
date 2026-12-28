@@ -86,6 +86,9 @@ def _ensure_thread_schedule(
 class NestedSampler(PureDataclassPytree):
     """Object-oriented configuration and Python goal-loop driver.
 
+    Omitting ``sampler`` selects ``ReflectionSampler()``, which uses JAX gradients.
+    Pass ``UniDimSliceSampler(num_slices=...)`` for gradient-free sampling.
+
     The scheduler fills ready thread heads automatically. The keyword-only
     likelihood_batch_size bounds model calls, including roots and derivatives.
     One preserves scalar conditional execution. None uses automatic batching.

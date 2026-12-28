@@ -1,14 +1,16 @@
 """Run inputs belong to State, including default resolution on resumption."""
 
 import pickle
+import warnings
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jaxctx import scope
 from tensorflow_probability.substrates import jax as tfp
 
-from jaxns.constrained_sampler import ReflectionSampler
+from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
 from jaxns.core import NestedSampler
 from jaxns.depth_condition import DepthCondition
 from jaxns.distributed_core import DistributedNestedSampler
@@ -80,7 +82,7 @@ def test_runner_reuse_resolves_dimensions_from_each_runs_inputs():
         # JAXCTX also retains the base coordinate for the scale parameter.
         model_dimension = dimension + 1
         assert int(state.num_samples) == 30 * model_dimension
-        assert state.samples.phantom_samples.log_L.shape[1] == 5 * model_dimension - 1
+        assert state.samples.phantom_samples.log_L.shape[1] == max(18, model_dimension) - 1
         _assert_state_inputs(state, args, params)
         # Reusing or serialising the runner must not freeze the last run's
         # dimension-dependent defaults or retain that run's data.
@@ -256,3 +258,56 @@ def test_distributed_run_and_resume_use_state_owned_inputs(
     assert sessions[-1].sampler._periodic == sessions[0].sampler._periodic
     _assert_same_tree(sessions[-1].args, checkpoint.state.args)
     _assert_same_tree(sessions[-1].params, checkpoint.state.params)
+
+
+class _ThresholdPrior(Prior):
+    """Two equally likely values, with a selectable realised output dtype."""
+
+    def __init__(self, name, dtype):
+        super().__init__(tfp.distributions.Uniform(0.0, 1.0), name=name)
+        self.output_dtype = dtype
+
+    def _forward(self, U):
+        return (U > 0.5).astype(self.output_dtype)
+
+    def _dtype(self):
+        return self.output_dtype
+
+    def _log_prob(self, X):
+        return -jnp.log(2.0)
+
+
+def _mixed_outputs():
+    with scope("source"):
+        flag = _ThresholdPrior("flag", jnp.bool_).realise()
+        index = _ThresholdPrior("index", jnp.int32).realise()
+        phase = _ThresholdPrior("phase", jnp.complex64).realise()
+        half = _ThresholdPrior("half", jnp.float16).realise()
+    return jnp.where(flag, index, half) + jnp.real(phase)
+
+
+@pytest.mark.requirement("REQ-122", "REQ-262")
+@pytest.mark.parametrize("distributed", [False, True])
+@pytest.mark.parametrize("sampler", [None, ReflectionSampler(), UniDimSliceSampler(num_slices=20)])
+def test_prior_output_warning_and_default_sampler(distributed, sampler):
+    model = Model(prior_model=_mixed_outputs)
+    if distributed:
+        runner = DistributedNestedSampler(model=model, sampler=sampler, coordinator_port=5555)
+    else:
+        runner = NestedSampler(model=model, sampler=sampler)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        config = runner._resolve_config(model, (), None)
+    messages = [str(w.message) for w in caught if "ReflectionSampler" in str(w.message)]
+    if sampler == UniDimSliceSampler(num_slices=20):
+        assert config.sampler == sampler
+        assert not messages
+    else:
+        assert config.sampler == ReflectionSampler(num_cycles=18)
+        assert len(messages) == 1
+        assert "source.flag (bool)" in messages[0]
+        assert "source.index (int32)" in messages[0]
+        assert "source.half" not in messages[0]
+        assert "source.phase" not in messages[0]
+        assert "UniDimSliceSampler" in messages[0]

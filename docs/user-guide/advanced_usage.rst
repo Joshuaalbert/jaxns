@@ -302,8 +302,9 @@ the classic race tree fixed. Observations from one chain are treated as a
 cluster, with shared random weighting, rather than as independent replacements.
 A participating-cluster threshold limits conditioning where support is sparse.
 
-Enable retention before sampling. This example keeps all intermediate states
-of the default slice chain, whose length is five times the model dimension:
+Enable retention before sampling. With the default reflection sampler this
+keeps the first ``max(18, dimension) - 1`` cycle endpoints of each chain.
+The last endpoint is the classic replacement.
 
 .. code-block:: python
 

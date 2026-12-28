@@ -285,7 +285,7 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 - **REQ-101** The release sampler supports explicitly isotropic directions and perfect
   unit-hypercube bracketing with greedy interval shrinkage, preserving isotropic directions as an
   explicit correctness reference and fallback.
-- **REQ-102** The default multidimensional nonperiodic slice sampler caches a regularized covariance
+- **REQ-102** On multidimensional nonperiodic models the slice sampler defaults to caching a regularized covariance
   of classic points alive at the dispatch contour (birth at or below it, death strictly above it).
   Each chain's direction fit excludes its own seed. Transform standard Gaussian draws by the
   fitted Cholesky factor and normalize them to unit length. The fit is frozen within chains,
@@ -344,9 +344,12 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
 
 ## Defaults And Scientific Comparability
 
-- **REQ-122** Unless explicitly overridden, root out-degree is thirty times unit-hypercube
-  dimensionality and slice transitions are five times dimensionality. Preserve the internal
-  seed reservation horizon of the smaller of root degree and ten times dimensionality.
+- **REQ-122** Both runners default to `ReflectionSampler()` and a root out-degree of
+  thirty times unit-hypercube dimensionality. Reflection configuration warns once per
+  resolution about all named prior outputs with neither floating nor complex dtype,
+  without changing the sampler. Explicit ordinary slice sampling needs no gradients.
+  Preserve the internal seed reservation horizon of the smaller of root degree and
+  ten times dimensionality.
 - **REQ-123** Default evidence stopping uses `log1p(1e-3)` so v2 and v3 scientific comparisons use
   the same remaining-evidence condition.
 - **REQ-124** Benchmark comparisons explicitly report and match termination condition, root or
@@ -406,8 +409,9 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   trend-marginalized delay calculation, preserve posterior weights in the offline
   viewer and use reproducible fixed requests for the separate throughput benchmark.
 - **REQ-263** The performance suite crosses uniform and evidence-improving allocation with
-  default slice and reflection sampling. Report separate bias and RMSE on high-dimensional
-  curved, weak-mode and many-mode targets, total evaluations to an explicit uncertainty goal,
+  five slices per dimension and the default reflection sampler. Report separate bias and
+  RMSE on high-dimensional curved, weak-mode and many-mode targets, total evaluations to an
+  explicit uncertainty goal,
   and warm single-process and distributed wall time on those same challenging targets with
   inexpensive likelihoods. Pair seeds across settings and runners, report missed goals and
   show evidence and posterior errors alongside timing.

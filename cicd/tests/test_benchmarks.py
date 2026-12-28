@@ -25,7 +25,7 @@ from benchmarks.run import (
     main,
     make_runner,
 )
-from jaxns.constrained_sampler import ReflectionSampler
+from jaxns.constrained_sampler import UniDimSliceSampler
 from jaxns.runtime.config import load_runtime_config
 
 
@@ -93,7 +93,8 @@ def test_benchmark_matrix_uses_runner_defaults_and_real_worker_configs():
     for allocation, sampler, port in itertools.product(ALLOCATIONS, SAMPLERS, (None, 5555)):
         runner = make_runner(model, allocation, sampler, port)
         assert runner.allocation_target == allocation
-        assert runner.sampler == (None if sampler == "slice" else ReflectionSampler())
+        expected = UniDimSliceSampler(num_slices=90) if sampler == "slice" else None
+        assert runner.sampler == expected
         assert runner.root_allocation_degree is None and runner.delta_K is None
         settings = budgets(runner, "distributed" if port else "local")
         assert settings["roots"] == 540 and settings["phantoms"] == 0

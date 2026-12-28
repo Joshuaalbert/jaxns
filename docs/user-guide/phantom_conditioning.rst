@@ -69,7 +69,7 @@ Enable collection when constructing the runner.
 The final state of each chain is the classic replacement. With collection
 enabled, ``UniDimSliceSampler`` retains the preceding ``num_slices - 1``
 states. ``ReflectionSampler`` retains the preceding ``num_cycles - 1``
-cycle endpoints. The default cycle count is ``max(18, D)`` for D scalar
+cycle endpoints. Both runners default to reflection. Its cycle count is ``max(18, D)`` for D scalar
 unit-cube coordinates. Prior draws have no intermediate states. State and checkpoint
 memory increase in proportion to the retained count.
 

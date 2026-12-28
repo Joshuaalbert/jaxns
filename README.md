@@ -147,7 +147,7 @@ chain to move across an artificial seam without changing the prior measure.
 The declaration applies to the complete realised prior; cyclic categorical
 variables are not supported.
 
-Periodic slice moves draw a fresh chart around the seam. The ordinary sampler
+Periodic slice moves draw a fresh chart around the seam. The explicit `UniDimSliceSampler`
 uses isotropic directions for periodic models. On nonperiodic multidimensional
 models it whitens directions using the covariance above the contour. Set
 `whiten=False` for explicitly isotropic sampling. Exact-Hessian slice
@@ -155,12 +155,20 @@ directions and midpoint reflections support differentiable models.
 
 ## Run nested sampling locally
 
-The runner accepts `sampler=UniDimSliceSampler(num_slices=90)` or
-`sampler=ReflectionSampler()`. Reflections use `max(18, D)` cycles for
+Both runners use `ReflectionSampler()` when you omit `sampler`. This requires
+a log likelihood that JAX can differentiate in unit-cube coordinates.
+Reflections use `max(18, D)` cycles for
 `D` unit-cube coordinates, with one coordinate slice and ten midpoint steps
 per cycle. The runner learns the step size and keeps unit velocity scales.
 Set `adapt_velocity=True` to learn diagonal scales or `adapt_step_size=False`
 to keep the initial central step.
+
+For a model without usable gradients, pass
+`sampler=UniDimSliceSampler(num_slices=5 * D)` to keep the previous slice
+schedule. Reflection warns about integer, Boolean and other discrete prior
+outputs. Their coordinates can still move, but gradients through the discrete
+values cannot guide the trajectory.
+
 For an expensive model, try `likelihood_batch_size=4` on `NestedSampler`.
 Use one for scalar conditional likelihoods. Both samplers share this option.
 The allocation increment `delta_K` defaults to the number of roots.
@@ -291,15 +299,17 @@ requests.
 
 ### Sampling and precision
 
-- `UniDimSliceSampler` remains the default. It now whitens directions for
-  multidimensional models without periodic coordinates. The covariance fit
-  excludes the seed’s group and refreshes every e-fold of prior volume by
-  default. Set `whiten=False` for isotropic directions.
-- Both runners support [`ReflectionSampler()`](https://github.com/Joshuaalbert/jaxns/discussions/205)
-  for differentiable models. Each replacement uses `max(18, D)` cycles by
+- Both runners now default to [`ReflectionSampler()`](https://github.com/Joshuaalbert/jaxns/discussions/205).
+  It requires JAX gradients and warns about prior outputs whose dtype is
+  neither floating nor complex. Each replacement uses `max(18, D)` cycles by
   default, with one coordinate slice and ten midpoint reflections per cycle.
   Step size adapts online. Velocity scaling is opt-in. Compatible checkpoints
   retain the learned settings and the unfinished tuning window.
+- To keep the previous sampling schedule, pass
+  `sampler=UniDimSliceSampler(num_slices=5 * D)` for `D` unit-cube coordinates.
+  It whitens directions for multidimensional models without periodic coordinates.
+  The covariance fit excludes the seed’s group and refreshes every e-fold of
+  prior volume by default. Set `whiten=False` for isotropic directions.
 - `UniDimSliceSampler(num_slices=90, use_exact_hessian=True)` corrects for the change
   in direction probability between endpoints. This option computes dense
   Hessians and eigendecompositions. See the [sampler guide](docs/user-guide/constrained_samplers.rst)

@@ -3,7 +3,7 @@
 Compare changes to the sampler and runners on three challenging 18D targets
 with inexpensive analytic likelihoods. Both the accuracy and timing suites
 run the four combinations of `uniform` and `evidence_improving` with the
-default slice sampler and `ReflectionSampler()`. Leave every other sampler and
+`UniDimSliceSampler(num_slices=90)` and the default `ReflectionSampler()`. Leave every other sampler and
 runner setting at its library default. For the current release that includes
 whitening for slice sampling, online step adaptation for reflection sampling,
 `30 * D` roots, the default remaining-evidence cutoff and no phantoms.
@@ -22,7 +22,7 @@ The following example uses the ridge from the standard tests.
 import jax
 
 from benchmarks.problems import problem
-from jaxns.constrained_sampler import ReflectionSampler
+from jaxns.constrained_sampler import ReflectionSampler, UniDimSliceSampler
 from jaxns.core import NestedSampler
 
 model = problem("ridge").model
@@ -46,7 +46,8 @@ if int(state.termination_reason) or not bool(state.depth_reached) or not precise
 print(state.expected_log_Z_mean, state.total_num_likelihood_evaluations)
 ```
 
-Omit `sampler` for the default `UniDimSliceSampler`. Change
+Omitting `sampler` selects the same reflections. Set
+`sampler=UniDimSliceSampler(num_slices=90)` for the slice comparison. Change
 `allocation_target` to `"evidence_improving"` for the other allocation.
 Starting with `run()` captures the ordinary result before any extra work.
 If only the precision goal matters, use

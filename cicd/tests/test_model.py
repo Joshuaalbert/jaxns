@@ -286,7 +286,7 @@ def test_periodic_coordinates_expand_in_sampler_order() -> None:
     model = Model(prior_model=prior_model, base_dtype=jnp.float64)
     sample = model.sample_U(jax.random.PRNGKey(2))
 
-    assert model._periodic_coordinates() == (True, True, False)
+    assert model._prior_metadata().periodic == (True, True, False)
     assert jax.tree.structure(sample) == jax.tree.structure(
         model.sample_U(jax.random.PRNGKey(3))
     )
@@ -303,4 +303,4 @@ def test_periodic_coordinates_report_all_false_topology() -> None:
         ).realise()
         return -jnp.square(value)
 
-    assert Model(prior_model=prior_model)._periodic_coordinates() == (False,)
+    assert Model(prior_model=prior_model)._prior_metadata().periodic == (False,)

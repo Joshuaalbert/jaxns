@@ -93,7 +93,7 @@ def test_run_defaults_and_bounded_evidence_execution():
         allocation_target="uniform", delta_K=None, initial_capacity=None, unlimited_samples=False,
     )
     assert config.root_allocation_degree == 30 * config.dimension
-    assert config.sampler.num_slices == 5 * config.dimension
+    assert config.sampler.num_cycles == max(18, config.dimension)
     assert config.delta_K == config.root_allocation_degree
     assert float(default_depth_condition().dlogZ) == pytest.approx(np.log1p(1e-3))
     assert UniDimSliceSampler(4)._with_periodic((True, False)).initialise_covariance(2) is None

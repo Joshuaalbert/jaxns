@@ -49,6 +49,22 @@ def test_reflection_retraces_faces_seams_and_zero_gradients(scale):
         np.testing.assert_allclose(np.linalg.norm(w), np.linalg.norm(v), rtol=1e-12)
 
 
+@pytest.mark.requirement("REQ-105", "REQ-122")
+def test_reflection_drifts_through_a_discrete_threshold():
+    # A jump in the first prior affects the endpoint likelihood but contributes
+    # no gradient. Only the continuous coordinate reverses at this midpoint.
+    def log_likelihood(u):
+        return u[1] - 2.0 * (u[0] > 0.5)
+
+    start = jnp.array([0.44, 0.3])
+    end, velocity = midpoint_trajectory(
+        start, jnp.array([1.0, 0.5]), jnp.array(0.1), 1, jax.grad(log_likelihood),
+    )
+    np.testing.assert_allclose(end, [0.54, 0.3])
+    np.testing.assert_allclose(velocity, [1.0, -0.5])
+    assert log_likelihood(end) < 0 < log_likelihood(start)
+
+
 @pytest.mark.requirement("REQ-104")
 def test_hessian_angular_density_matches_dense_precision_and_flat_fallback():
     hessian = jnp.array([[-120.0, -41.0], [-41.0, 50.0]])

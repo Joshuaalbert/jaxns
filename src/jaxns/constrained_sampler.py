@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import operator
+import warnings
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -11,7 +12,7 @@ from jax import numpy as jnp
 from jax import random
 
 from jaxns.mixed_precision import mp_policy
-from jaxns.model import Model
+from jaxns.model import Model, PriorMetadata
 from jaxns.pytree import PureDataclassPytree, TreeField
 from jaxns.samples import PhantomSamples, SeedPoint
 from jaxns.sampling.batching import sample_complete_chains
@@ -150,6 +151,9 @@ class AbstractSampler(ABC):
             args=args,
             params=params,
         )
+
+    def _check_priors(self, metadata: PriorMetadata) -> None:
+        """Check sampler-specific prior assumptions once at run configuration."""
 
     def _resolve_dimension(self, dimension: int) -> AbstractSampler:
         """Resolve any dimension-dependent defaults before sizing phantom storage."""
@@ -503,6 +507,22 @@ class ReflectionSampler(AbstractSampler, PureDataclassPytree):
         # With one coordinate slice per cycle, cover every axis at least once.
         # Keep the original minimum budget on small problems.
         return max(18, dimension) if self.num_cycles is None else self.num_cycles
+
+    def _check_priors(self, metadata: PriorMetadata) -> None:
+        discrete = [
+            f"{name} ({dtype})"
+            for name, dtype in metadata.output_dtypes
+            if not jnp.issubdtype(dtype, jnp.inexact)
+        ]
+        if discrete:
+            warnings.warn(
+                "ReflectionSampler cannot obtain gradient guidance through "
+                f"non-floating, non-complex prior outputs: {', '.join(discrete)}. "
+                "Trajectories still move in those directions and can be rejected. "
+                "Check mixing or select UniDimSliceSampler(num_slices=...) explicitly.",
+                UserWarning,
+                stacklevel=4,
+            )
 
     def _resolve_dimension(self, dimension: int) -> ReflectionSampler:
         if self.num_cycles is not None:
