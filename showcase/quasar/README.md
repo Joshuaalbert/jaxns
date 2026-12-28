@@ -268,8 +268,7 @@ a=e^{-\delta t/\tau},\quad
 F_{j+1}\mid F_j\sim\mathcal N(aF_j,\sigma_F^2(1-a^2)).
 ```
 
-<details>
-<summary>How the filter and the evidence integral work</summary>
+### How the filter and the evidence integral work
 
 If the current source has conditional mean $m$ and variance $P$, initialize
 them at zero and $\sigma_F^2$ before the first observation. For each sorted
@@ -306,7 +305,7 @@ Doubling $M$ from 32,768 to 65,536 changed $\ln Z$ by **0.0000044 nats**.
 The [tests](../../cicd/tests/test_quasar_showcase.py) compare the filter
 to the dense marginal density even when the two images have identical times.
 
-</details>
+### Compare the delay and evidence
 
 | 256 visits per image | Seconds | Logical calls | $\ln Z$ ± estimated error | Delay mean ± posterior SD |
 | --- | ---: | ---: | ---: | ---: |
