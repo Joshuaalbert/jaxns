@@ -407,6 +407,10 @@ Keep the ID when wording changes and allocate an unused ID for a new requirement
   and warm single-process and distributed wall time on those same challenging targets with
   inexpensive likelihoods. Pair seeds across settings and runners, report missed goals and
   show evidence and posterior errors alongside timing.
+- **REQ-265** The multi-node pulsar walkthrough fits the same 29-parameter timing model
+  locally and across workers. Keep the third campaign out of the fit, check the response
+  likelihood and dynamics against independent calculations, preserve posterior weights
+  in the forecast, and report worker utilization without machine identifiers.
 
 ## Model And Configuration Ownership
 

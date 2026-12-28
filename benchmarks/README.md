@@ -11,6 +11,7 @@ whitening for slice sampling, online step adaptation for reflection sampling,
 See the [CPU baseline](baseline.md) and [historical studies](history.md).
 The [models](problems.py), [runner](run.py) and [report](report.py) are
 separate so that a user can reuse just the sampling example.
+For a complete science application, see the [pulsar timing showcase](../showcase/pulsar/README.md).
 
 ## A single run
 

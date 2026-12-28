@@ -9,6 +9,11 @@ to workers, which perform the likelihood evaluations and constrained sampling.
 This tutorial starts the scientific process before any workers exist. It waits
 until the first worker joins, then starts sampling. More workers can join later.
 
+For a full multi-node application, follow the
+`pulsar timing walkthrough <https://github.com/Joshuaalbert/jaxns/tree/develop/showcase/pulsar>`_.
+It combines two GPU workers and a scalar CPU worker, compares the run with
+single-device controls and checks predictions on a third observing campaign.
+
 Prepare the environment
 -----------------------
 
