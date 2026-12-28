@@ -1,21 +1,21 @@
 --------
-Termination Conditions:
-Small remaining evidence
+Run status:
+No hard termination reason
 --------
-likelihood evals: 50435
-classic samples: 818
-phantom samples: 1516
-likelihood evals / sample: 61.7
+likelihood evals: 157035
+classic samples: 606
+phantom samples: 9282
+likelihood evals / sample: 259.1
 --------
-logZ (classic expected)=-0.38 +- 0.28
+logZ (classic expected)=-0.31 +- 0.28
 max(logL)=5.31
-H=4.74
-posterior ESS (Kish)=237.3
-likelihood evals / posterior ESS: 212.5
+H=4.68
+posterior ESS (Kish)=238.5
+likelihood evals / posterior ESS: 658.5
 --------
 intercept: mean +- std.dev. | MAP est. | max(L) est.
 intercept: 0.09 +- 0.11 | 0.1 | 0.09
 --------
 slope: mean +- std.dev. | MAP est. | max(L) est.
-slope: 1.69 +- 0.17 | 1.69 | 1.71
+slope: 1.71 +- 0.18 | 1.7 | 1.71
 --------

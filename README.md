@@ -147,20 +147,29 @@ chain to move across an artificial seam without changing the prior measure.
 The declaration applies to the complete realised prior; cyclic categorical
 variables are not supported.
 
-Periodic slice moves draw a fresh chart around the seam. The ordinary sampler
-uses isotropic directions for periodic models. On nonperiodic multidimensional
-models it whitens directions using the covariance above the contour. Set
+The default reflection sampler wraps periodic coordinates as it moves.
+`UniDimSliceSampler` uses isotropic directions for periodic models.
+On nonperiodic multidimensional models it whitens directions using the
+covariance above the contour. Set
 `whiten=False` for explicitly isotropic sampling. Exact-Hessian slice
 directions and midpoint reflections support differentiable models.
 
 ## Run nested sampling locally
 
-The runner accepts `sampler=UniDimSliceSampler(num_slices=90)` or
-`sampler=ReflectionSampler()`. Reflections use `max(18, D)` cycles for
+Both runners use `ReflectionSampler()` when you omit `sampler`. This requires
+a log likelihood that JAX can differentiate in unit-cube coordinates.
+Reflections use `max(18, D)` cycles for
 `D` unit-cube coordinates, with one coordinate slice and ten midpoint steps
 per cycle. The runner learns the step size and keeps unit velocity scales.
 Set `adapt_velocity=True` to learn diagonal scales or `adapt_step_size=False`
 to keep the initial central step.
+
+For a model without usable gradients, pass
+`sampler=UniDimSliceSampler(num_slices=5 * D)` to keep the previous slice
+schedule. Reflection warns about integer, Boolean and other discrete prior
+outputs. Their coordinates can still move, but gradients through the discrete
+values cannot guide the trajectory.
+
 For an expensive model, try `likelihood_batch_size=4` on `NestedSampler`.
 Use one for scalar conditional likelihoods. Both samplers share this option.
 The allocation increment `delta_K` defaults to the number of roots.
@@ -222,29 +231,30 @@ worthwhile. [Phantom collection and evidence conditioning](docs/user-guide/phant
 The [API migration note](docs/design/API_CLEANUP.md) covers the v2 names and
 the model-independent sampler interface.
 
-A fixed-seed CPU run of the example above produces this summary:
+The [quick-start demo](cicd/demos/readme_quick_start.py) produced this
+summary on CPU with JAX 0.11.1 and seed 6.
 
 ```text
 --------
-Termination Conditions:
-Small remaining evidence
+Run status:
+No hard termination reason
 --------
-likelihood evals: 50435
-classic samples: 818
-phantom samples: 1516
-likelihood evals / sample: 61.7
+likelihood evals: 157035
+classic samples: 606
+phantom samples: 9282
+likelihood evals / sample: 259.1
 --------
-logZ (classic expected)=-0.38 +- 0.28
+logZ (classic expected)=-0.31 +- 0.28
 max(logL)=5.31
-H=4.74
-posterior ESS (Kish)=109.5
-likelihood evals / posterior ESS: 460.8
+H=4.68
+posterior ESS (Kish)=238.5
+likelihood evals / posterior ESS: 658.5
 --------
 intercept: mean +- std.dev. | MAP est. | max(L) est.
 intercept: 0.09 +- 0.11 | 0.1 | 0.09
 --------
 slope: mean +- std.dev. | MAP est. | max(L) est.
-slope: 1.69 +- 0.17 | 1.69 | 1.71
+slope: 1.71 +- 0.18 | 1.7 | 1.71
 --------
 ```
 
@@ -254,9 +264,13 @@ slope: 1.69 +- 0.17 | 1.69 | 1.71
 
 ![Classic and phantom-conditioned sampled log-evidence against the exact analytic value](docs/_static/readme_quick_start/evidence.png)
 
-The plots show the posterior geometry, sampler diagnostics, and both evidence
-conditioning modes. Across 30 independent runs, phantom conditioning was
-calibrated against the analytic evidence and reduced RMSE from 0.297 to 0.232.
+For this regression we can check the evidence analytically. Across 30 CPU
+runs with reflection (seeds 0–29, 4,096 evidence draws per method per run),
+conditioning on all 17 intermediate endpoints reduced the root mean square
+error in log evidence from **0.308 to 0.113 nats**. The exact value fell within
+two reported standard deviations in 28 of 30 classic runs and 29 of 30
+conditioned runs. The [pulsar example](https://github.com/Joshuaalbert/jaxns/discussions/340)
+shows why smaller error bars can be misleading on a different model.
 
 Custom stopping goals, resumable checkpoints, posterior resampling, and
 advanced sampler options are covered in the
@@ -291,15 +305,17 @@ requests.
 
 ### Sampling and precision
 
-- `UniDimSliceSampler` remains the default. It now whitens directions for
-  multidimensional models without periodic coordinates. The covariance fit
-  excludes the seed’s group and refreshes every e-fold of prior volume by
-  default. Set `whiten=False` for isotropic directions.
-- Both runners support [`ReflectionSampler()`](https://github.com/Joshuaalbert/jaxns/discussions/205)
-  for differentiable models. Each replacement uses `max(18, D)` cycles by
+- Both runners now default to [`ReflectionSampler()`](https://github.com/Joshuaalbert/jaxns/discussions/205).
+  It requires JAX gradients and warns about prior outputs whose dtype is
+  neither floating nor complex. Each replacement uses `max(18, D)` cycles by
   default, with one coordinate slice and ten midpoint reflections per cycle.
   Step size adapts online. Velocity scaling is opt-in. Compatible checkpoints
   retain the learned settings and the unfinished tuning window.
+- To keep the previous sampling schedule, pass
+  `sampler=UniDimSliceSampler(num_slices=5 * D)` for `D` unit-cube coordinates.
+  It whitens directions for multidimensional models without periodic coordinates.
+  The covariance fit excludes the seed’s group and refreshes every e-fold of
+  prior volume by default. Set `whiten=False` for isotropic directions.
 - `UniDimSliceSampler(num_slices=90, use_exact_hessian=True)` corrects for the change
   in direction probability between endpoints. This option computes dense
   Hessians and eigendecompositions. See the [sampler guide](docs/user-guide/constrained_samplers.rst)

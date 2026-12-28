@@ -18,7 +18,7 @@ import jax
 import numpy as np
 
 from benchmarks.problems import PROBLEMS, posterior_error, problem
-from jaxns.constrained_sampler import ReflectionSampler
+from jaxns.constrained_sampler import UniDimSliceSampler
 from jaxns.core import NestedSampler
 from jaxns.distributed_core import DistributedNestedSampler
 from jaxns.model import Model
@@ -33,8 +33,12 @@ SAMPLERS = ("slice", "reflection")
 def make_runner(
     model: Model, allocation: str, sampler: str, port: int | None = None,
 ) -> NestedSampler | DistributedNestedSampler:
-    """Let JAXNS choose all budgets, including the default UniDimSliceSampler."""
-    kernel = {"slice": None, "reflection": ReflectionSampler()}[sampler]
+    """Use default reflection settings and compare with five slices per dimension."""
+    kernel = None
+    if sampler == "slice":
+        kernel = UniDimSliceSampler(num_slices=5 * model.U_ndims())
+    elif sampler != "reflection":
+        raise ValueError(f"Unknown sampler {sampler!r}.")
     if port is None:
         return NestedSampler(model=model, allocation_target=allocation, sampler=kernel)
     return DistributedNestedSampler(

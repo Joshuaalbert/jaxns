@@ -27,6 +27,7 @@ from jaxns.sampling.gradient import (
     midpoint_trajectory,
 )
 from jaxns.sampling.protocol import ConstrainedSampleRequest
+from jaxns.sampling.reflection import finish_reflection
 from jaxns.sampling.slice import _new_proposal
 
 
@@ -47,6 +48,30 @@ def test_reflection_retraces_faces_seams_and_zero_gradients(scale):
         np.testing.assert_allclose(recovered, x, atol=1e-10)
         np.testing.assert_allclose(backwards, -v, atol=1e-10)
         np.testing.assert_allclose(np.linalg.norm(w), np.linalg.norm(v), rtol=1e-12)
+
+
+@pytest.mark.requirement("REQ-105", "REQ-122")
+def test_reflection_drifts_through_a_discrete_threshold():
+    # A jump in the first prior affects the endpoint likelihood but contributes
+    # no gradient. Only the continuous coordinate reverses at this midpoint.
+    def log_likelihood(u):
+        return u[1] - 2.0 * (u[0] > 0.5)
+
+    start = jnp.array([0.44, 0.3])
+    end, velocity = midpoint_trajectory(
+        start, jnp.array([1.0, 0.5]), jnp.array(0.1), 1, jax.grad(log_likelihood),
+    )
+    np.testing.assert_allclose(end, [0.54, 0.3])
+    np.testing.assert_allclose(velocity, [1.0, -0.5])
+    # The same category change is possible on a loose contour and rejected
+    # on a tighter one. A rejection retains the whole post-slice point.
+    for contour, expected in [(-2.0, end), (0.0, start)]:
+        retained, value, _ = finish_reflection(
+            ReflectionSampler(), start, log_likelihood(start), end, log_likelihood(end),
+            contour, level=None, cost=2, totals=None,
+        )
+        np.testing.assert_array_equal(retained, expected)
+        assert value == log_likelihood(expected)
 
 
 @pytest.mark.requirement("REQ-104")

@@ -639,6 +639,8 @@ class DistributedNestedSampler:
 
     Args:
         model: Scientific prior and scalar log-likelihood model.
+        sampler: Defaults to ``ReflectionSampler()``, which uses JAX gradients.
+            Pass ``UniDimSliceSampler(num_slices=...)`` for gradient-free sampling.
         coordinator_port: TCP port identifying the already started local
             coordinator. The scientific connection itself stays on same-user
             IPC derived from this port.

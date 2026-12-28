@@ -29,6 +29,7 @@ from jaxns.constrained_sampler import (
 )
 from jaxns.core import NestedSampler
 from jaxns.depth_condition import DepthCondition
+from jaxns.model import PriorMetadata
 from jaxns.pytree import PureDataclassPytree
 from jaxns.samples import PhantomSamples, SeedPoint
 
@@ -92,10 +93,10 @@ def test_compiled_depth_signature_contains_only_runtime_dependencies():
 class TwoDimensionalModel(PureDataclassPytree):
     """Small vector model for exercising direction geometry in the core."""
 
-    def _periodic_coordinates(self, args=(), params=None) -> tuple[bool, ...]:
+    def _prior_metadata(self, args=(), params=None) -> PriorMetadata:
         """Match the internal model geometry contract used by runners."""
         del args, params
-        return False, False
+        return PriorMetadata((False, False), ())
 
     def U_ndims(self, args=(), params=None) -> int:
         del args, params

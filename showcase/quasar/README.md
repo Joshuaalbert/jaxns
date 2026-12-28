@@ -133,12 +133,17 @@ import jax
 import numpy as np
 from scipy.special import softmax
 
+from jaxns.constrained_sampler import UniDimSliceSampler
 from jaxns.core import NestedSampler
 from jaxns.model import Model
 from showcase.quasar.model import observations, prior_model
 
 args = observations(32)
-settings = {"model": Model(prior_model), "root_allocation_degree": 120}
+settings = {
+    "model": Model(prior_model),
+    "root_allocation_degree": 120,
+    "sampler": UniDimSliceSampler(num_slices=20),
+}
 runner = NestedSampler(**settings)
 state = runner.run(key=jax.random.PRNGKey(0), args=args)
 result = jax.block_until_ready(state.to_result().trim())
@@ -148,9 +153,9 @@ print("Posterior mean in days", lag @ weight)
 print("Log evidence", float(result.log_Z_mean), float(result.log_Z_uncert))
 ```
 
-The 120 roots start the nested sampling run. We keep the defaults for uniform
-allocation, 20 one-dimensional slices per replacement, the depth condition
-and phantom collection off. The pilot used float64 likelihood arithmetic
+The run starts with 120 roots. We select 20 one-dimensional slices per
+replacement to reproduce the timings, leaving uniform allocation, the depth
+condition and phantom collection at their defaults. The pilot used float64 likelihood arithmetic
 and the default float32 unit-cube coordinates. The posterior weights matter
 because different samples represent different amounts of prior probability.
 

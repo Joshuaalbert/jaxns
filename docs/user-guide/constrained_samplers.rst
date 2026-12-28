@@ -1,9 +1,14 @@
 Choosing a constrained sampler
 ==============================
 
-Pass a sampler object to either runner. The sampler generates one replacement
-from a stationary seed above its parent's log-likelihood contour. Allocation
-controls where the runner requests replacements.
+Both runners use ``ReflectionSampler()`` when ``sampler`` is omitted or
+``None``. Each replacement starts from a seed above its parent's log-likelihood
+contour. Allocation controls where the runner requests replacements.
+
+Use reflection when JAX can differentiate the log likelihood with respect
+to unit-cube coordinates. If differentiation fails or the gradients are
+uninformative, pass ``UniDimSliceSampler`` explicitly. For example, the
+previous five slices per dimension give 90 slices in 18 dimensions.
 
 .. code-block:: python
 
@@ -54,8 +59,8 @@ Cheap models can run faster at full width. See the
 Whitened slice directions
 -------------------------
 
-The default sampler takes five times the cube dimension in full-chord slice
-transitions per replacement. For a nonperiodic multidimensional model the
+``UniDimSliceSampler`` takes ``num_slices`` full-chord transitions per
+replacement. For a nonperiodic multidimensional model the
 runner fits its directions from equally weighted classic points alive at the
 shallowest parent in the current dispatch. Their likelihood must exceed that
 contour and their birth contour must be at or below it. Each refresh randomly
@@ -125,13 +130,26 @@ Midpoint reflections
    kernel = ReflectionSampler()
    runner = NestedSampler(model=model, sampler=kernel, collect_phantom_samples=False)
 
-The default runner uses ``UniDimSliceSampler``. Reflections require a differentiable
-log likelihood. Each cycle draws an ordinary slice along a cube axis, then
+Each cycle draws an ordinary slice along a cube axis, then
 draws a fresh Gaussian velocity and takes ten midpoint steps. Each step
 drifts for half a step, reflects the velocity about the likelihood gradient
 and drifts again. Cube faces reflect the corresponding velocity component
 and periodic coordinates wrap. A trajectory whose endpoint misses the strict
 likelihood constraint leaves the chain at its post-slice position.
+
+When configuring reflections, both runners warn about named prior outputs
+with neither floating-point nor complex dtype. This check uses the realised
+prior values, independently of the model's cube precision. An integer or
+Boolean output blocks gradients through that path. If the corresponding
+gradient component is zero, the midpoint reflection leaves that velocity
+component unchanged. The coordinate can still move across a discrete
+threshold, and the endpoint test accepts or rejects the whole trajectory.
+The ordinary slices still run. There is no automatic sampler switch.
+
+A floating output can also hide a discontinuity, for example after rounding.
+Check that gradients are useful and compare posterior category frequencies
+across independent runs. A model containing operations that lack JAX
+derivative rules can fail during compilation even if no warning appears.
 
 By default, ``num_cycles=None`` selects ``max(18, D)`` cycles per replacement.
 The runner counts the scalar unit-cube coordinates D for each run before

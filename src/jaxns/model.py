@@ -4,7 +4,7 @@ import pickle
 from collections.abc import Callable
 from functools import partial
 from types import FunctionType
-from typing import Any
+from typing import Any, NamedTuple
 
 import jax
 import numpy as np
@@ -20,6 +20,13 @@ from jaxns.types import FloatArray, PRNGKey, UType, XType
 __all__ = [
     'Model'
 ]
+
+
+class PriorMetadata(NamedTuple):
+    """Static sampler inputs discovered together during model initialisation."""
+
+    periodic: tuple[bool, ...]
+    output_dtypes: tuple[tuple[str, np.dtype], ...]
 
 
 @dataclasses.dataclass(slots=True, frozen=True)
@@ -84,12 +91,12 @@ class Model(PureDataclassPytree):
         """
         return int(_U_ndims(self, args=args, params=params))
 
-    def _periodic_coordinates(
+    def _prior_metadata(
             self,
             args=(),
             params=None,
-    ) -> tuple[bool, ...]:
-        """Return the static periodic flags in flattened U-space order.
+    ) -> PriorMetadata:
+        """Return cube topology and named prior output types in one trace.
 
         JAXCTX owns the scoped topology declaration. JAXNS expands each
         whole-prior declaration once because constrained sampling operates on
@@ -100,9 +107,9 @@ class Model(PureDataclassPytree):
             params: Parameters of the model.
 
         Returns:
-            Periodic flags in the same scalar order used by ``pytree_ravel``.
+            Periodic flags in flattened U order and scoped X dtypes.
         """
-        return _resolve_periodic_coordinates(
+        return _resolve_prior_metadata(
             self,
             args=args,
             params=params,
@@ -387,12 +394,12 @@ def _U_ndims(self: Model, args=(), params=None) -> int:
     return int(U_ndims)
 
 
-def _resolve_periodic_coordinates(
+def _resolve_prior_metadata(
         self: Model,
         args=(),
         params=None,
-) -> tuple[bool, ...]:
-    # Topology is static init metadata. Shape evaluation discovers it without
+) -> PriorMetadata:
+    # Prior metadata is static. Shape evaluation discovers it without
     # performing a scientific likelihood evaluation or placing masks on a
     # device. This happens once while the runner configures its sampler.
     def initialise(model_args, model_params):
@@ -432,7 +439,12 @@ def _resolve_periodic_coordinates(
         for leaf in jax.tree.leaves(periodic)
         for value in np.ravel(leaf)
     )
-    return flattened
+    # A continuous U can produce a discrete X. Inspect realised outputs,
+    # without evaluating the model again or assuming one scalar per prior.
+    output_dtypes = tuple(
+        (name, value.dtype) for name, value in init_return.collections['X'].iter_items()
+    )
+    return PriorMetadata(flattened, output_dtypes)
 
 
 @partial(jax.jit, inline=True)

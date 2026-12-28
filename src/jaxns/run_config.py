@@ -12,7 +12,7 @@ from jaxns.algorithm.allocation import (
     ResolvedAllocation,
     resolve_allocation,
 )
-from jaxns.constrained_sampler import AbstractSampler, UniDimSliceSampler
+from jaxns.constrained_sampler import AbstractSampler, ReflectionSampler
 from jaxns.depth_condition import DepthCondition
 from jaxns.mixed_precision import mp_policy
 from jaxns.model import Model
@@ -76,7 +76,8 @@ def resolve_run_config(
     delta_K = _positive_count(delta_K, "delta_K")
     max_samples = _positive_count(max_samples, "max_samples")
     initial_capacity = _positive_count(initial_capacity, "initial_capacity")
-    periodic = model._periodic_coordinates(args, params)
+    metadata = model._prior_metadata(args, params)
+    periodic = metadata.periodic
     # The aligned metadata already carries one flag per scalar base-space
     # coordinate, so it also supplies dimension without a second model
     # init trace. Collapse all-false flags before sampler construction to
@@ -110,7 +111,8 @@ def resolve_run_config(
     if delta_K is None:
         delta_K = root_degree
     if sampler is None:
-        sampler = UniDimSliceSampler(num_slices=max(1, 5 * U_ndims))
+        sampler = ReflectionSampler()
+    sampler._check_priors(metadata)
     sampler = sampler._resolve_dimension(U_ndims)
     # The runner owns collection even when the user supplies a sampler. Never
     # silently inherit a conflicting low-level retention setting.

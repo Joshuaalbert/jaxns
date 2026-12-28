@@ -49,12 +49,18 @@ The thread schedule determines the eligible replacements. Set
 `likelihood_batch_size` on the local runner for device execution. The default
 `delta_K` is the root degree for every allocation policy.
 
-`UniDimSliceSampler(num_slices, num_phantom_samples=0)` accepts a validated
-count for direct calls. Runners own `collect_phantom_samples` and configure
-all `num_slices - 1` intermediates or zero. The old `max_phantom_samples`
-runner option and sampler collection switch are removed. The deprecated inverse `phantom_burn_in` spelling and the
-unsupported step-out switch are removed. Perfect unit-cube bracketing is the
-implemented transition. The existing random split schedule is preserved.
+Both runners now select `ReflectionSampler()` when `sampler` is omitted.
+For a gradient-free model or a run that used the previous default, choose
+`UniDimSliceSampler(num_slices=5 * D)` explicitly, where
+`D = model.U_ndims(args=args, params=params)`. On resume use the same
+sampler and collection policy as the original run.
+
+Runners own `collect_phantom_samples`. When enabled they retain the first
+`num_cycles - 1` reflection endpoints or `num_slices - 1` slice states.
+Direct sampler calls accept an explicit `num_phantom_samples` count.
+The old `max_phantom_samples` runner option, sampler collection switch,
+inverse `phantom_burn_in` spelling and step-out switch are removed.
+Ordinary slices bracket the full cube chord.
 
 ## Removed surface and migration
 
