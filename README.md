@@ -289,29 +289,68 @@ requests.
 
 ## JAXNS 3.1.0
 
-- `UniDimSliceSampler` now whitens directions by default for multidimensional
-  models without periodic coordinates. Each chain uses a covariance fitted
-  without its own seed. Set `whiten=False` to keep isotropic directions.
-- For differentiable likelihoods, both runners now support
-  `ReflectionSampler()`. It alternates coordinate slices with midpoint
-  reflections and learns the step size online. Velocity scaling is opt-in.
-  Slice sampling also supports `use_exact_hessian=True` with a correction
-  for position-dependent directions. Computing a dense Hessian at each
-  proposal can be expensive. See the
-  [sampler guide](docs/user-guide/constrained_samplers.rst).
-- `allocation_target` accepts a dictionary of relative weights for
-  `uniform`, `evidence_improving` and `posterior_improving`. Single policy
-  names still work.
-- Fixed slice bounds for seeds on cube faces and preserved random batches
-  when sample storage grows. Host validation now uses linear memory for
-  groups of tied likelihoods.
-- Added an 18-dimensional curved ridge to the standard tests and documented
-  [when phantom conditioning can underestimate evidence uncertainty](docs/user-guide/phantom_conditioning.rst).
+### Sampling and precision
 
-**Upgrading from 3.0.0.** Choose directions on the sampler. Remove calls to
-`state.fit_gmm_directions()`, `state.gmm_directions()` and
-`state.iso_directions()`. Finish existing runs with the version that wrote
-their checkpoints. Upgrade distributed clients and workers together.
+- `UniDimSliceSampler` remains the default. It now whitens directions for
+  multidimensional models without periodic coordinates. The covariance fit
+  excludes the seed’s group and refreshes every e-fold of prior volume by
+  default. Set `whiten=False` for isotropic directions.
+- Both runners support [`ReflectionSampler()`](https://github.com/Joshuaalbert/jaxns/discussions/205)
+  for differentiable models. Each replacement uses `max(18, D)` cycles by
+  default, with one coordinate slice and ten midpoint reflections per cycle.
+  Step size adapts online. Velocity scaling is opt-in. Compatible checkpoints
+  retain the learned settings and the unfinished tuning window.
+- `UniDimSliceSampler(num_slices=90, use_exact_hessian=True)` corrects for the change
+  in direction probability between endpoints. This option computes dense
+  Hessians and eigendecompositions. See the [sampler guide](docs/user-guide/constrained_samplers.rst)
+  for costs and settings.
+- `Model(prior_model, base_dtype=jnp.float64)` selects float64 unit-cube
+  coordinates and unconstrained optimization parameters when JAX x64 is
+  enabled. The default stays float32. Priors and likelihoods control their
+  own arithmetic. See [model precision](docs/user-guide/advanced_usage.rst).
+- `allocation_target` accepts a single policy name or a dictionary of
+  relative weights for `uniform`, `evidence_improving` and `posterior_improving`.
+  Both runners now default `delta_K` to the root count for every policy.
+
+### Likelihood evaluation and distributed runs
+
+- The built-in samplers batch ready model evaluations across chains. The
+  local `NestedSampler` automatically groups up to eight proposals or 32 prior
+  draws. Set `likelihood_batch_size=1` to preserve scalar `jax.lax.cond`
+  execution, or choose a larger limit for vectorization. Unused slots in
+  partial batches do not contribute to results or reported evaluation counts.
+- [Distributed workers](docs/user-guide/laptop_to_cluster.rst) can return
+  completed chains and refill their slots while other chains keep running.
+  Set `batch_size` for concurrent chains and `likelihood_batch_size` for
+  simultaneous model inputs on each worker. Supplying one sets both, and
+  omitting both selects one. New counters separate worker execution,
+  compilation and coordinator activity.
+
+### Fixes and examples
+
+- Fixed slice bounds for seeds on cube faces and preserved the random batch
+  when sample storage grows. Host validation now uses linear memory for tied
+  likelihoods. Isotropic directions use a float64 Gaussian transform and
+  normalization before rounding to the cube dtype.
+- Added the 18D curved ridge to the standard tests. The [benchmark suite](benchmarks/README.md)
+  compares evidence accuracy, posterior recovery, work and timings on the
+  ridge, a weak mode and 256 modes. See [phantom conditioning](docs/user-guide/phantom_conditioning.rst)
+  for interpreting evidence uncertainty across independent runs.
+- The [pulsar triple](showcase/pulsar/README.md) and [lensed quasar](showcase/quasar/README.md)
+  walkthroughs include heterogeneous worker configurations, independent
+  numerical checks and offline interactive viewers.
+
+### Upgrading from 3.0.0
+
+- Remove `replacement_width` from `NestedSampler`. Use `likelihood_batch_size`
+  to cap simultaneous local calls. Set `delta_K` explicitly to retain a particular
+  allocation increment, especially for local evidence or posterior improvement.
+- Remove `state.fit_gmm_directions()`, `state.gmm_directions()` and
+  `state.iso_directions()`. Choose the direction strategy on the sampler.
+- Finish existing runs with the version that wrote their checkpoints.
+  Upgrade clients, coordinators and workers together to runtime protocol 8.
+  Changes to direction generation, allocation and floating-point reductions
+  can change the sample sequence for a given seed.
 
 26 Aug, 2026 -- JAXNS 3.0.0. Major paper-driven core and public API update:
 
