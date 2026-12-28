@@ -94,12 +94,10 @@ to solve the same statistical problem much more cheaply.
 On Linux, use the same checkout and numerical dependencies on every machine.
 The distributed configuration uses the worker batching in
 [#331](https://github.com/Joshuaalbert/jaxns/pull/331). The original run used
-Python 3.12 and JAX 0.10.0. Install a compatible JAX accelerator backend on the
-GPU host. Run this setup **in each shell from the repository root**. The
-Python path lets the workers import the model. No shared filesystem is needed.
+Python 3.12 and JAX 0.10.0. Set these variables **in each shell from the
+repository root** so workers can import the model. No shared filesystem is needed.
 
 ```bash
-python -m pip install -e '.[distributed]'
 export PYTHONPATH="$PWD"
 export JAX_ENABLE_X64=1
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
